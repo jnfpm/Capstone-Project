@@ -95,11 +95,12 @@ From the repository root, run offline tests without API credentials:
 .\.venv\Scripts\python.exe -B -m unittest discover -s agents\tests -v
 ```
 
-Tests cover context, contracts, independent orchestration, prompt construction,
-revision validation and incomplete responses. They use simulated text generation;
-passing them does not establish real-model report quality.
+Tests cover context, contracts, independent and mediated orchestration, prompt
+construction, revision validation and incomplete responses. They use simulated
+text generation; passing them does not establish real-model report quality.
 
-For a live synthetic review (four provider calls):
+For a live synthetic review with independent prosecution and defense reports
+(four provider calls):
 
 ```python
 from agents.orchestrator import review_case
@@ -108,6 +109,30 @@ from agents.reference_cases import build_reference_context
 result = review_case(build_reference_context("01_concentrated_transfers"))
 print(result.prosecution)
 print(result.defense)
+```
+
+The prepared-data service includes the defense reply and mediator assessment by
+default (up to six provider calls). Use `mediate=False` to request only the two
+independent reports:
+
+```python
+from agents.service import review_alert
+
+result = review_alert(681848)
+print(result.debate.prosecution)
+print(result.debate.defense)
+print(result.defense_reply)
+print(result.mediation)
+
+independent_result = review_alert(681848, mediate=False)
+```
+
+The CLI also mediates by default. Add `--no-mediate` to skip the reply and
+mediation. Mediator output is printed but is not saved automatically:
+
+```bash
+python aml/run_agent_review.py --row-id 681848
+python aml/run_agent_review.py --row-id 681848 --no-mediate
 ```
 
 For prepared data, `service.py` uses `aml/src/sample_modeling.py` and

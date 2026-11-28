@@ -5,7 +5,7 @@ from collections.abc import Sequence  # Describe the evidence and finding collec
 
 from agents.case_context import CaseContext  # Import the fictional case context type.
 from agents.contracts import Evidence  # Import the shared evidence record type.
-from agents.orchestrator import run_debate  # Import the debate flow to demonstrate.
+from agents.orchestrator import run_mediated_debate  # Import the complete mediated flow.
 from agents.reference_cases import build_reference_context  # Load a fictional reference case.
 from agents.regulation_retriever import RegulationPassage, retrieve_regulations  # Search the approved local legal corpus.
 
@@ -96,6 +96,21 @@ def _simulated_generator(context: CaseContext, legal_ids: dict[str, str]):  # Cr
     defense_ids = [*transaction_ids, legal_ids["historical_definition"], legal_ids["scope"]]  # Cite the historical definition and temporal limit.
 
     def generate(system_prompt: str, user_prompt: str) -> str:  # Match the provider-call function used by the orchestrator.
+        if "impartial evidence mediator" in system_prompt:  # Detect the final evidence-based assessment.
+            return json.dumps(  # Return one schema-valid simulated mediation.
+                {  # Start the mediation object.
+                    "agent": "mediator",  # Mark the final speaker as the mediator.
+                    "findings": [  # Assess every prosecution finding.
+                        {  # Start the assessment for prosecution finding one.
+                            "prosecution_finding": 1,  # Link this assessment to the first prosecution finding.
+                            "outcome": "partially_supported",  # Support the observed pattern but qualify the larger inference.
+                            "assessment": "The cited records support the timing and account-link pattern described by prosecution. The defense correctly notes that the records do not establish criminal proceeds, knowledge, or a concealment purpose. The evidence supports further review, not a conclusion that money laundering occurred.",  # Compare both positions against original facts.
+                            "evidence_ids": prosecution_ids,  # Cite only original transaction and legal evidence.
+                            "open_questions": ["What is the documented purpose and source of the transferred funds?"],  # Make unresolved facts clear.
+                        }  # Finish the assessment.
+                    ],  # Finish the mediation findings.
+                }  # Finish the mediation object.
+            )  # Serialize the simulated mediation.
         if "bounded AML debate round" in system_prompt:  # Detect the single later defense reply.
             reply_ids = [*transaction_ids, legal_ids["historical_reporting"], legal_ids["historical_definition"], legal_ids["future_reporting"], legal_ids["scope"]]  # Cite facts, applicable law, future law, and temporal scope.
             return json.dumps(  # Return one schema-valid simulated defense reply.
@@ -147,28 +162,38 @@ def main() -> None:  # Run and print the offline legally contextualized example.
     base_context = build_reference_context("01_concentrated_transfers")  # Load the fictional 2022 transaction case.
     context, passages, legal_ids = _legal_context(base_context)  # Retrieve relevant laws and attach them before debate.
     generator = _simulated_generator(context, legal_ids)  # Create prewritten responses without a provider API.
-    result = run_debate(context, text_generator=generator)  # Run the real orchestrator on the enriched evidence context.
+    result = run_mediated_debate(context, text_generator=generator)  # Run the complete orchestration with prewritten responses.
     evidence_by_id = {item.id: item for item in context.evidence}  # Index all original and legal evidence for display.
     print("SIMULATED LEGAL DEBATE — PREWRITTEN RESPONSES; NO MODEL API CALLS")  # Clearly label the output as illustrative.
     print("Case date: 2022-09-08; AMLR 2024/1624 is included as future law, not applied retroactively.")  # State the date boundary before the reports.
     print("Both initial reviewers and the later reply received the same transaction and legal evidence.")  # State how law entered the debate.
-    print("Simulated text-generator calls: 5")  # Show the five mocked draft, revision, and reply calls.
+    print("Simulated text-generator calls: 6")  # Show the mocked draft, revision, reply, and mediation calls.
     print("\n=== LEGAL PASSAGES SUPPLIED TO THE DEBATE ===")  # Show the source material the roles received.
     for passage in passages:  # Visit each retrieved statute passage.
         print(f"\n{passage.title} — {passage.article}")  # Show its official title and section.
         print(f"Version: {passage.version}; applicability: {passage.applies_from}")  # Show historical or future legal scope.
         print(passage.text)  # Print the exact locally retrieved passage text.
     print("\nCASE SCOPE: No national statute or regulated-entity status is supplied; do not make a criminal-law finding.")  # State the remaining jurisdictional limit.
-    _print_findings("PROSECUTION", result.prosecution.findings, evidence_by_id)  # Print the prosecution's simulated argument and citations.
-    _print_findings("INDEPENDENT DEFENSE", result.defense.findings, evidence_by_id)  # Print the independent defense argument and citations.
+    _print_findings("PROSECUTION", result.debate.prosecution.findings, evidence_by_id)  # Print prosecution's simulated argument and citations.
+    _print_findings("INDEPENDENT DEFENSE", result.debate.defense.findings, evidence_by_id)  # Print the independent defense argument and citations.
     print("\n=== DEFENSE REPLY ===")  # Mark the later response to prosecution.
-    for reply in result.defense_reply.replies:  # Visit each reply item.
+    for reply in result.debate.defense_reply.replies:  # Visit each reply item.
         print(f"\nResponse to prosecution finding {reply.prosecution_finding} ({reply.position})")  # Show the target and stance.
         print(reply.claim)  # Show the simulated legal response.
         print("Cited sources:")  # Label the response citations.
         for evidence_id in reply.evidence_ids:  # Resolve each reply citation against the case evidence.
             item = evidence_by_id[evidence_id]  # Get the validated source item.
             print(f"- {item.reference}: {item.description}")  # Show the exact cited passage or transaction fact.
+    print("\n=== MEDIATOR ASSESSMENT ===")  # Mark the final comparison of both sides against evidence.
+    for finding in result.mediation.findings:  # Visit every prosecution finding assessed by the mediator.
+        print(f"\nAssessment of prosecution finding {finding.prosecution_finding} ({finding.outcome})")  # Show target and outcome.
+        print(finding.assessment)  # Show how the mediator compared the arguments and original evidence.
+        print("Cited sources:")  # Label the mediator's original-evidence citations.
+        for evidence_id in finding.evidence_ids:  # Resolve each mediator citation.
+            item = evidence_by_id[evidence_id]  # Get the cited case evidence.
+            print(f"- {item.reference}: {item.description}")  # Show source provenance.
+        for question in finding.open_questions:  # Show what remains unknown.
+            print(f"Open question: {question}")  # Display an unresolved evidence gap.
 
 
 if __name__ == "__main__":  # Avoid running the demo when another module imports it.
