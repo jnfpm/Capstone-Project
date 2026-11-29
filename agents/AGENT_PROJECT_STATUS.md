@@ -23,11 +23,10 @@ must not make an automatic decision.
    transaction, model and document fields.
 3. `orchestrator.py` requests independent prosecution and defense reports.
    Each report is drafted, checked, edited once, and checked again.
-4. The optional `run_debate()` flow requests one defense reply after both
-   independent reports are complete. The service continues to use independent
-   reports by default.
-5. The optional `run_mediated_debate()` flow adds one mediator assessment after
-   that reply. It does not decide guilt or whether to close an investigation.
+4. The mediated flow requests one defense reply after both reports, then one
+   mediator assessment. `review_alert()` uses this flow by default;
+   `mediate=False` requests only the independent reports.
+5. The mediator does not decide guilt or whether to close an investigation.
 
 Structural checks verify output shape, evidence IDs and reply targets. They do
 not verify whether a cited passage semantically supports a claim. Human review
@@ -48,9 +47,9 @@ Each excerpt includes its document title, article or paragraph, version,
 application information, official URL and a note about its timing relative to
 the case. The note flags post-dated source versions and rules whose general
 application begins later. For directives and guidelines, national
-implementation or supervisory adoption still needs to be checked. Future
-passages are retained as context and marked as such; they are not treated as
-retroactive rules.
+implementation or supervisory adoption still needs to be checked. When a case
+date is supplied, post-dated versions and regulations not yet generally
+applicable are excluded from the returned passages.
 
 The case context records which documents were available, which were missing,
 and which AML topics informed retrieval. A no-match result is explicit. The
@@ -64,10 +63,13 @@ repository root.
 - It does not infer a legal issue from all case facts or establish jurisdiction,
   regulated-entity status, national transposition, or the correct law for a
   specific case.
-- It marks temporal status but does not filter out future or post-dated texts;
-  the reviewing agents must respect the status note.
-- Retrieval quality and legal citation accuracy have not yet been evaluated
-  across a representative, independently reviewed case set.
+- It filters out post-dated versions and regulations not generally applicable
+  by the case date, but does not determine national transposition or
+  supervisory adoption.
+- A six-query offline seed benchmark reports Hit@5 and MRR@5, but its target
+  references still need qualified legal review and it is not representative.
+- Legal citation accuracy has not been evaluated across a representative,
+  independently reviewed case set.
 
 ## Prepared-data integration
 
@@ -96,9 +98,10 @@ assessment.
 
 Recommended next steps:
 
-1. Evaluate regulation retrieval on labelled case questions and have a reviewer
-   check each passage, version, legal status and case-date treatment.
-2. Expand retrieval queries from the full allowed case facts and measure missed
+1. Have a qualified reviewer confirm the seed benchmark targets, passages,
+   versions and case-date treatment; expand it with independently labelled
+   questions.
+2. Expand retrieval queries from the full allowed case facts and assess missed
    relevant provisions as well as irrelevant excerpts.
 3. Obtain the prepared data, confirm model/library versions, and reproduce one
    complete daily score population against the modelling notebook.

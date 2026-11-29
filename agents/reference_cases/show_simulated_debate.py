@@ -2,6 +2,7 @@
 
 import json  # Serialize the simulated responses in the agent response format.
 from collections.abc import Sequence  # Describe the evidence and finding collections used below.
+from datetime import date  # Supply the reference case's date to legal retrieval.
 
 from agents.case_context import CaseContext  # Import the fictional case context type.
 from agents.contracts import Evidence  # Import the shared evidence record type.
@@ -10,8 +11,15 @@ from agents.reference_cases import build_reference_context  # Load a fictional r
 from agents.regulation_retriever import RegulationPassage, retrieve_regulations  # Search the approved local legal corpus.
 
 
-def _find_passage(query: str, document_key: str, article_prefix: str) -> RegulationPassage:  # Retrieve a specific relevant legal passage.
-    results = retrieve_regulations(query, max_results=10)  # Search only registered local legal sources.
+REFERENCE_CASE_DATE = date(2022, 9, 8)
+
+
+def _find_passage(
+    query: str, document_key: str, article_prefix: str, *, case_date: date
+) -> RegulationPassage:  # Retrieve a specific relevant legal passage for the case date.
+    results = retrieve_regulations(
+        query, max_results=10, case_date=case_date
+    )  # Search only temporally eligible registered local sources.
     match = next(  # Select the requested document section from the ranked local results.
         (passage for passage in results.passages if passage.document_key == document_key and passage.article.replace("\xa0", " ").startswith(article_prefix)),  # Normalize non-breaking spaces in HTML headings.
         None,  # Return no match if the expected local passage is missing.
@@ -26,28 +34,20 @@ def _legal_context(context: CaseContext) -> tuple[CaseContext, list[RegulationPa
         "obliged entity knows suspects reasonable grounds suspect funds proceeds criminal activity FIU reporting",  # Search the reporting threshold language.
         "eu_2015_849_2021",  # Use the historical AML Directive consolidation in force for the scenario date.
         "Article 33",  # Select the suspicious-activity reporting provision.
+        case_date=REFERENCE_CASE_DATE,
     )  # Finish retrieving the historical reporting provision.
     definition = _find_passage(  # Retrieve the historical EU money-laundering definition.
         "money laundering conversion transfer property knowing derived criminal activity conceal disguise illicit origin",  # Search the elements in the definition.
         "eu_2015_849_2021",  # Use the historical AML Directive consolidation.
         "Article 1",  # Select its definition provision.
+        case_date=REFERENCE_CASE_DATE,
     )  # Finish retrieving the historical definition.
-    future_definition = _find_passage(  # Retrieve the AMLR definition for future-framework comparison only.
-        "money laundering means conduct set out in Article 3 Directive 2018/1673 knowledge intent purpose objective factual circumstances",  # Search the AMLR definition wording.
-        "eu_2024_1624",  # Select the newly registered Anti-Money Laundering Regulation.
-        "Article 2",  # Select the AMLR definition provision.
-    )  # Finish retrieving the AMLR definition.
-    future_reporting = _find_passage(  # Retrieve the AMLR reporting provision for future comparison only.
-        "obliged entities report FIU knows suspects reasonable grounds suspect funds proceeds criminal activity regardless amount",  # Search the AMLR reporting-threshold wording.
-        "eu_2024_1624",  # Select the AMLR source entry.
-        "Article 69",  # Select the reporting-of-suspicions provision.
-    )  # Finish retrieving the AMLR reporting provision.
-    passages = [reporting, definition, future_definition, future_reporting]  # Keep the selected historical and future provisions together.
+    passages = [reporting, definition]  # Supply only legal passages eligible on the case date.
     applicability = Evidence(  # Add a clear case-specific temporal and jurisdiction limit.
         id="legal-scope-2022-reference-case",  # Give the legal-scope note a stable evidence ID.
         source="case_record",  # Mark this as case scope metadata, not statutory text.
         reference="legal applicability note for synthetic case 01",  # Identify the scope note in citations.
-        description="The transactions in this fictional case are dated 2022-09-08. Use the 2021 consolidated Directive (EU) 2015/849 as the EU framework for that date, subject to the applicable national transposition. Regulation (EU) 2024/1624 generally applies from 2027-07-10, so its passages are future-framework comparison only and are not rules governing these 2022 transactions. No national statute or regulated-entity status is supplied.",  # State the date and limits needed to avoid retroactive or jurisdictional claims.
+        description="The transactions in this fictional case are dated 2022-09-08. Use the 2021 consolidated Directive (EU) 2015/849 as the EU framework for that date, subject to the applicable national transposition. Sources published after the case date or regulations not generally applicable by that date are excluded from the legal evidence. No national statute or regulated-entity status is supplied.",  # State the date and limits needed to avoid retroactive or jurisdictional claims.
     )  # Finish the temporal scope note.
     legal_evidence = tuple(  # Convert each retrieved official passage to the common evidence type.
         Evidence(  # Build one citeable legal evidence record.
@@ -65,8 +65,6 @@ def _legal_context(context: CaseContext) -> tuple[CaseContext, list[RegulationPa
     ids = {  # Store readable names for the legal citations used by the fixed example arguments.
         "historical_reporting": reporting.evidence_id,  # Identify the 2022 reporting rule passage.
         "historical_definition": definition.evidence_id,  # Identify the 2022 definition passage.
-        "future_definition": future_definition.evidence_id,  # Identify the future AMLR definition passage.
-        "future_reporting": future_reporting.evidence_id,  # Identify the future AMLR reporting passage.
         "scope": applicability.id,  # Identify the scenario's date and jurisdiction limits.
     }  # Finish the legal citation map.
     return combined, passages, ids  # Return the enriched case, source passages, and citation IDs.
@@ -112,7 +110,7 @@ def _simulated_generator(context: CaseContext, legal_ids: dict[str, str]):  # Cr
                 }  # Finish the mediation object.
             )  # Serialize the simulated mediation.
         if "bounded AML debate round" in system_prompt:  # Detect the single later defense reply.
-            reply_ids = [*transaction_ids, legal_ids["historical_reporting"], legal_ids["historical_definition"], legal_ids["future_reporting"], legal_ids["scope"]]  # Cite facts, applicable law, future law, and temporal scope.
+            reply_ids = [*transaction_ids, legal_ids["historical_reporting"], legal_ids["historical_definition"], legal_ids["scope"]]  # Cite facts, case-date law and temporal scope.
             return json.dumps(  # Return one schema-valid simulated defense reply.
                 {  # Start the reply object.
                     "agent": "defense",  # Mark the response as the defense's reply.
@@ -120,7 +118,7 @@ def _simulated_generator(context: CaseContext, legal_ids: dict[str, str]):  # Cr
                         {  # Start the response item.
                             "prosecution_finding": 1,  # Respond to prosecution finding one.
                             "position": "qualify",  # Qualify the risk interpretation without denying observed facts.
-                            "claim": "I agree that the sequence warrants checking whether the Article 33 reporting threshold is met. I qualify the legal inference: the records show timing and account links, but do not establish criminal proceeds, knowledge, or a purpose to conceal. The AMLR passages are a future comparison only because this case is dated 2022.",  # State a bounded reply tied to historical law and the case date.
+                            "claim": "I agree that the sequence warrants checking whether the Article 33 reporting threshold is met. I qualify the legal inference: the records show timing and account links, but do not establish criminal proceeds, knowledge, or a purpose to conceal.",  # State a bounded reply tied to the case-date law.
                             "evidence_ids": reply_ids,  # Cite original transaction facts and source-backed legal passages.
                         }  # Finish the response item.
                     ],  # Finish the replies list.
@@ -165,7 +163,7 @@ def main() -> None:  # Run and print the offline legally contextualized example.
     result = run_mediated_debate(context, text_generator=generator)  # Run the complete orchestration with prewritten responses.
     evidence_by_id = {item.id: item for item in context.evidence}  # Index all original and legal evidence for display.
     print("SIMULATED LEGAL DEBATE — PREWRITTEN RESPONSES; NO MODEL API CALLS")  # Clearly label the output as illustrative.
-    print("Case date: 2022-09-08; AMLR 2024/1624 is included as future law, not applied retroactively.")  # State the date boundary before the reports.
+    print(f"Case date: {REFERENCE_CASE_DATE.isoformat()}; sources after this date are excluded.")  # State the date boundary before the reports.
     print("Both initial reviewers and the later reply received the same transaction and legal evidence.")  # State how law entered the debate.
     print("Simulated text-generator calls: 6")  # Show the mocked draft, revision, reply, and mediation calls.
     print("\n=== LEGAL PASSAGES SUPPLIED TO THE DEBATE ===")  # Show the source material the roles received.

@@ -169,12 +169,12 @@ The retriever uses BM25-style term ranking and a small, documented AML topic
 map (customer due diligence, monitoring, reporting, risk assessment, records,
 transfers and criminal law). Alert fields and the model's available explanation
 text form the case-specific search query. This improves wording matches but does not
-interpret legislation. The alert date is passed into retrieval, and every
-passage carries a timing note: the source version post-dates the case, its
-general application starts later, or the date is not supplied. Directives and
-guidelines still require checking national implementation or supervisory
-adoption. These notes are safeguards for review, not a legal applicability
-decision.
+interpret legislation. When a case date is supplied, sources whose available
+version is dated after the case, or whose regulation generally applies only
+after the case, are excluded from the returned passages. The coverage note lists
+those exclusions. Directives and guidelines that predate the case still require
+checking national implementation or supervisory adoption; the date filter does
+not make a final legal-applicability decision.
 
 The query uses alert fields, available payment/country details from related
 transactions, and the model's explanation text as search terms only. These
@@ -188,28 +188,48 @@ refresh the registered EUR-Lex HTML sources explicitly, run
 `python -m agents.regulation_retriever --download`; this command is not run
 automatically during case review.
 
+Run the local retrieval seed benchmark without an API:
+
+```bash
+python -B -m agents.evaluate_regulation_retrieval
+```
+
+It reports Hit@5 and MRR@5 for six query/article targets and prints the ranked
+temporally eligible passages and the case-date exclusions. This small seed set is a regression check,
+not an independently validated legal benchmark; a qualified reviewer must
+confirm the expected references before its scores are used as evidence of
+retrieval quality.
+
 The corpus also includes the actual AMLR (Regulation (EU) 2024/1624), retrieved
 as official English XHTML from the EU Publications Office CELLAR endpoint and
-cited through EUR-Lex. Its general application date is 10 July 2027, so a
-2022 reference case labels it as a future-framework source. The retriever does
-not currently remove future or post-dated passages; it marks them so the
-reviewers can distinguish context from rules that may have governed the case.
-This is intentional because a future framework can be useful context, but it
-must never be presented as retroactively applicable.
+cited through EUR-Lex. Its general application date is 10 July 2027. For cases
+dated before that application date, the retriever excludes it and lists the
+exclusion in the coverage note. With no case date supplied, temporal filtering
+cannot be applied and the full local corpus remains searchable.
 The old file named `duplicate_regulation_eu_2023_1113_misnamed_2024_1624.pdf`
 remains Regulation (EU) 2023/1113; it is not used as the AMLR source. The
 retriever also includes a 2021 consolidated Directive (EU) 2015/849 for the
 2022 example date, alongside the 2024 consolidation for current reference.
 
 `agents/reference_cases/show_simulated_debate.py` attaches retrieved passages
-from Directive (EU) 2015/849 Articles 1 and 33 and AMLR Articles 2 and 69 before
-calling `run_debate()`. It adds an explicit date and jurisdiction limit: the
-case is dated 8 September 2022, AMLR is not applied retroactively, and no
-national statute or regulated-entity status is supplied. The prosecution,
+from Directive (EU) 2015/849 Articles 1 and 33 before calling
+`run_debate()`. It supplies the case date to retrieval, so later or not-yet-
+generally-applicable sources are excluded. It also notes the jurisdictional
+limit: no national statute or regulated-entity status is supplied. The prosecution,
 defense and reply text is prewritten for demonstration; only the retrieval,
 evidence-ID checks and orchestration are executed. Run it from the repository
 root in the `clear-aml` environment with `python -m agents.reference_cases.show_simulated_debate`.
 No model API calls are made.
+
+To run an automated end-to-end test of the simulated prosecution, defense,
+defense reply and mediator conversation:
+
+```bash
+python -B -m unittest agents.tests.test_reference_case_debate -v
+```
+
+The test injects prewritten responses, so it runs the full orchestration without
+calling a model API.
 
 ### New debate tests
 
