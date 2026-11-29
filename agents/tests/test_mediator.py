@@ -109,6 +109,18 @@ class MediatorTests(unittest.TestCase):
                 self.evidence,
             )
 
+    def test_rejects_nonpositive_mediator_target(self):
+        finding = self.resolution.findings[0]
+        invalid = MediatorResolution(
+            agent="mediator",
+            findings=[replace(finding, prosecution_finding=0)],
+        )
+
+        with self.assertRaisesRegex(ValueError, "unknown prosecution finding"):
+            validate_mediation(
+                invalid, self.prosecution, self.defense, self.reply, self.evidence
+            )
+
     def test_rejects_mediator_citations_outside_the_original_evidence(self):
         finding = self.resolution.findings[0]
         invalid = MediatorResolution(
