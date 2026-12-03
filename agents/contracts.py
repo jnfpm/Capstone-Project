@@ -110,6 +110,8 @@ class MediatorResolution:
     findings: list[MediatorFinding]
 
 
+# Keep target range checks in Python: Anthropic structured outputs reject the
+# JSON Schema ``minimum`` keyword. The validators below still enforce the range.
 # The reply needs a different form from an independent report: every point
 # must say which prosecution conclusion it addresses. Evidence stays separate.
 REPLY_JSON_SCHEMA = {
@@ -122,7 +124,7 @@ REPLY_JSON_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "prosecution_finding": {"type": "integer", "minimum": 1},
+                    "prosecution_finding": {"type": "integer"},
                     "position": {"type": "string", "enum": ["agree", "qualify", "disagree"]},
                     "claim": {"type": "string", "minLength": 1},
                     "evidence_ids": {
@@ -150,7 +152,7 @@ MEDIATION_JSON_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "prosecution_finding": {"type": "integer", "minimum": 1},
+                    "prosecution_finding": {"type": "integer"},
                     "outcome": {
                         "type": "string",
                         "enum": [

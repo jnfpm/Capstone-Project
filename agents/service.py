@@ -10,9 +10,9 @@ import pandas as pd
 
 from agents.case_context import ALERT_FIELDS, CaseContext, build_case_context
 from agents.case_data import DEFAULT_JOINED_PATH, load_case_data  # Retrieve source-backed case history.
-from agents.contracts import AgentReport
+from agents.contracts import DefenseReply, MediatorResolution
 from agents.llm import TextGenerator
-from agents.orchestrator import DebateResult, review_case
+from agents.orchestrator import DebateResult, review_case, run_mediated_debate
 from agents.regulation_retriever import retrieve_regulations  # Retrieve local official AML passages.
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -25,12 +25,14 @@ SPLITS = ("train", "val", "test")
 
 @dataclass(frozen=True)
 class AlertReview:
-    """Model output and both agent reports for one alert."""
+    """Model output, agent reports and optional mediation for one alert."""
 
     alert_id: str
     score: float
     reasons: tuple[str, ...]
     debate: DebateResult
+    defense_reply: DefenseReply | None = None
+    mediation: MediatorResolution | None = None
 
 
 def _get_modeling_module():
@@ -135,11 +137,14 @@ def review_alert(
     related_transactions: Sequence[Mapping[str, object]] | None = None,  # None enables automatic source retrieval.
     joined_path: Path = DEFAULT_JOINED_PATH,  # Allow a caller to select the joined source dataset.
     text_generator: TextGenerator | None = None,
+    mediate: bool = True,
 ) -> AlertReview:
-    """Score one prepared transaction and create its two-sided agent review.
+    """Score one prepared transaction and create its agent review.
 
     The scorer evaluates the target alongside all prepared rows from that day,
-    because alert selection uses a daily top-k budget.
+    because alert selection uses a daily top-k budget. By default, the service
+    also runs one defense reply and a mediator assessment. Set ``mediate=False``
+    to request only the independent prosecution and defense reports.
     """
     if isinstance(row_id, bool) or not isinstance(row_id, int):
         raise TypeError("row_id must be an integer.")
@@ -248,7 +253,18 @@ def review_alert(
             },
         ] + [passage.as_evidence() for passage in regulation_result.passages],  # Add the retrieved legal passages.
     )
-    debate = review_case(context, text_generator=text_generator)
+    if mediate:
+        mediated = run_mediated_debate(context, text_generator=text_generator)
+        debate = DebateResult(
+            prosecution=mediated.debate.prosecution,
+            defense=mediated.debate.defense,
+        )
+        defense_reply = mediated.debate.defense_reply
+        mediation = mediated.mediation
+    else:
+        debate = review_case(context, text_generator=text_generator)
+        defense_reply = None
+        mediation = None
 
     reasons = model_output.get("reasons")
     if isinstance(reasons, str):
@@ -263,4 +279,6 @@ def review_alert(
         score=float(model_output["score"]),
         reasons=reason_list,
         debate=debate,
+        defense_reply=defense_reply,
+        mediation=mediation,
     )

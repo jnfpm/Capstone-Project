@@ -14,6 +14,8 @@ import pandas as pd
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from agents.contracts import AgentReport
+from agents.orchestrator import DebateResult
 from agents.service import (
     AML_ROOT, DEFAULT_FEATURES_DIR, DEFAULT_MODEL_PATH, _load_day, review_alert,
 )
@@ -72,7 +74,7 @@ class ReviewAlertTests(unittest.TestCase):
         # Remove the temporary parquet data created by this test.
         self.temp_dir.cleanup()
 
-    def test_scores_daily_rows_then_runs_both_agents(self):
+    def test_scores_daily_rows_then_runs_mediated_review_by_default(self):
         # The mocked scorer marks row 11 as an alert after scoring both rows.
         observed = {}
 
@@ -96,6 +98,39 @@ class ReviewAlertTests(unittest.TestCase):
 
         def fake_text_generator(system_prompt, user_prompt):
             observed.setdefault("prompts", []).append(user_prompt)
+            if '"outcome": "inconclusive"' in user_prompt:
+                evidence_text = user_prompt.split("Original evidence:\n", maxsplit=1)[1]
+                evidence = json.loads(evidence_text)
+                return json.dumps(
+                    {
+                        "agent": "mediator",
+                        "findings": [
+                            {
+                                "prosecution_finding": 1,
+                                "outcome": "inconclusive",
+                                "assessment": "The evidence does not resolve this claim.",
+                                "evidence_ids": [evidence[0]["id"]],
+                                "open_questions": ["What additional record is available?"],
+                            }
+                        ],
+                    }
+                )
+            if '"replies": [' in user_prompt:
+                evidence_text = user_prompt.split("Original evidence:\n", maxsplit=1)[1]
+                evidence = json.loads(evidence_text)
+                return json.dumps(
+                    {
+                        "agent": "defense",
+                        "replies": [
+                            {
+                                "prosecution_finding": 1,
+                                "position": "qualify",
+                                "claim": "The evidence leaves an open question.",
+                                "evidence_ids": [evidence[0]["id"]],
+                            }
+                        ],
+                    }
+                )
             evidence_text = user_prompt.split("Evidence:\n", maxsplit=1)[1]
             evidence = json.loads(evidence_text)
             agent = "defense" if "defense-side" in system_prompt else "prosecution"
@@ -116,6 +151,7 @@ class ReviewAlertTests(unittest.TestCase):
                 11,
                 features_dir=self.features_dir,
                 model_path=self.model_path,
+                related_transactions=(),
                 text_generator=fake_text_generator,
             )
 
@@ -125,11 +161,55 @@ class ReviewAlertTests(unittest.TestCase):
         self.assertEqual(result.reasons, ("cross_border=1",))
         self.assertEqual(result.debate.prosecution.agent, "prosecution")
         self.assertEqual(result.debate.defense.agent, "defense")
+        self.assertEqual(len(observed["prompts"]), 6)
+        self.assertEqual(result.defense_reply.agent, "defense")
+        self.assertEqual(result.mediation.agent, "mediator")
+        self.assertEqual(result.mediation.findings[0].outcome, "inconclusive")
         for prompt in observed["prompts"]:
             for forbidden in ("hidden-attempt", "hidden-pattern", "seed_from", "Is Laundering"):
                 self.assertNotIn(forbidden, prompt)
             self.assertIn("bank-c:receiver", prompt)
             self.assertIn("200.0", prompt)
+
+    def test_no_mediate_keeps_the_independent_review_flow(self):
+        class FakeModel:
+            features = ["cross_border", "country_from", "country_to"]
+
+        def fake_score(bundle, X, meta, explain=True):
+            if explain:
+                return pd.DataFrame(
+                    {"score": [0.9], "alert": [True], "reasons": ["cross_border=1"]}
+                )
+            return pd.DataFrame(
+                {"score": [0.1, 0.9], "alert": [False, True]}
+            )
+
+        fake_modeling = SimpleNamespace(
+            load_bundle=lambda path: {"model": FakeModel(), "features": FakeModel.features},
+            score_transactions=fake_score,
+        )
+        reports = DebateResult(
+            prosecution=AgentReport(agent="prosecution", findings=[]),
+            defense=AgentReport(agent="defense", findings=[]),
+        )
+
+        with (
+            patch("agents.service._get_modeling_module", return_value=fake_modeling),
+            patch("agents.service.review_case", return_value=reports) as review_case,
+            patch("agents.service.run_mediated_debate") as run_mediated_debate,
+        ):
+            result = review_alert(
+                11,
+                features_dir=self.features_dir,
+                model_path=self.model_path,
+                related_transactions=(),
+                mediate=False,
+            )
+
+        review_case.assert_called_once()
+        run_mediated_debate.assert_not_called()
+        self.assertIsNone(result.defense_reply)
+        self.assertIsNone(result.mediation)
 
     def test_defaults_use_the_new_pipeline(self):
         # A new review must not silently fall back to the old preprocessing files.

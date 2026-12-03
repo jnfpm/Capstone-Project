@@ -1,6 +1,7 @@
 """Check official AML source registration and local passage retrieval."""  # Describe the regulation-retrieval tests.
 
 import unittest  # Use the standard-library test runner.
+from datetime import date  # Supply explicit dates for temporal retrieval checks.
 
 from agents.reference_cases.show_simulated_debate import _legal_context  # Check the demo's law-evidence setup.
 from agents.reference_cases import build_reference_context  # Build the synthetic case without provider calls.
@@ -26,16 +27,43 @@ class RegulationRetrieverTests(unittest.TestCase):  # Group checks for the local
         self.assertIn("2027-07-10", passage.applies_from)  # Confirm future applicability remains attached to the passage.
         self.assertIn("32024R1624", passage.url)  # Confirm the passage cites the AMLR's official EUR-Lex URL.
 
-    def test_simulated_case_receives_historical_law_and_future_AMLR_with_scope_note(self):  # Verify legal passages are attached before debate orchestration.
+    def test_search_excludes_sources_published_after_the_case_date(self):
+        result = retrieve_regulations(
+            "obliged entity suspects reasonable grounds report FIU criminal activity proceeds funds",
+            max_results=10,
+            case_date=date(2022, 9, 8),
+        )
+        document_keys = {passage.document_key for passage in result.passages}
+
+        self.assertIn("eu_2015_849_2021", document_keys)
+        self.assertNotIn("eu_2024_1624", document_keys)
+        self.assertNotIn("eu_2015_849", document_keys)
+        self.assertNotIn("eba_gl_2021_02_2023_03", document_keys)
+        self.assertIn("eu_2024_1624 (source version post-dates the case)", result.coverage_note)
+
+    def test_search_excludes_regulations_not_generally_applicable_by_case_date(self):
+        result = retrieve_regulations(
+            "obliged entity suspects reasonable grounds report FIU criminal activity proceeds funds",
+            max_results=10,
+            case_date=date(2025, 3, 1),
+        )
+
+        self.assertNotIn("eu_2024_1624", {passage.document_key for passage in result.passages})
+        self.assertIn("eu_2024_1624 (general application begins after the case date)", result.coverage_note)
+
+    def test_simulated_case_receives_only_case_date_eligible_law(self):  # Verify legal passages are attached before debate orchestration.
         base_context = build_reference_context("01_concentrated_transfers")  # Load the fictional 2022 case.
         context, passages, legal_ids = _legal_context(base_context)  # Attach retrieved law and its applicability metadata.
         regulation_ids = {item.id for item in context.evidence if item.source == "regulation"}  # Collect legal evidence IDs in the case.
         self.assertTrue(regulation_ids)  # Require legal passages to be present.
         self.assertIn(legal_ids["historical_reporting"], regulation_ids)  # Include the 2021 AML Directive reporting rule.
-        self.assertIn(legal_ids["future_reporting"], regulation_ids)  # Include the AMLR reporting rule as future context.
-        self.assertEqual(len(passages), 4)  # Supply historical definition/reporting and future AMLR definition/reporting passages.
+        self.assertIn(legal_ids["historical_definition"], regulation_ids)
+        self.assertEqual(regulation_ids, {passage.evidence_id for passage in passages})
+        self.assertEqual(len(passages), 2)
+        self.assertNotIn("eu_2024_1624", {passage.document_key for passage in passages})
         scope = next(item for item in context.evidence if item.id == legal_ids["scope"])  # Find the case's temporal-scope note.
-        self.assertIn("not rules governing these 2022 transactions", scope.description)  # Prevent retroactive application of the AMLR.
+        self.assertIn("dated 2022-09-08", scope.description)
+        self.assertIn("are excluded from the legal evidence", scope.description)
 
 
 if __name__ == "__main__":  # Support running this test module directly.

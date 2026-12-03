@@ -2,8 +2,8 @@
 
 This is a transparent lexical retriever, not a legal reasoning system. It ranks
 source paragraphs using BM25-style term weighting plus AML topic aliases, keeps
-source metadata attached, and reports whether a source is applicable on the
-case date or is only future/current reference material.
+source metadata attached, and excludes sources published or generally applicable
+after a supplied case date.
 """
 
 from __future__ import annotations  # Allow modern annotations without runtime evaluation.
@@ -333,6 +333,27 @@ def _case_date_status(document: Mapping[str, str], case_date: date | None) -> st
     return "published and general application date is on or before the case date; check jurisdiction and national implementation"
 
 
+def _case_date_exclusion_reason(
+    document: Mapping[str, str], case_date: date | None
+) -> str | None:
+    if case_date is None:
+        return None
+    try:
+        published = date.fromisoformat(document.get("consolidated_on", ""))
+    except (ValueError, KeyError):
+        return "source version date is unavailable"
+    if published > case_date:
+        return "source version post-dates the case"
+    if document.get("legal_form") == "regulation":
+        try:
+            effective = date.fromisoformat(document["general_application_from"])
+        except (ValueError, KeyError):
+            return "general application date is unavailable"
+        if effective > case_date:
+            return "general application begins after the case date"
+    return None
+
+
 def retrieve_regulations(  # Search local legal texts and return the best matching excerpts.
     query: str,  # Provide case-related terms to search for.
     *,  # Require optional search settings to be keyword arguments.
@@ -346,9 +367,16 @@ def retrieve_regulations(  # Search local legal texts and return the best matchi
     query_terms = _tokens(query)  # Prepare query terms once for the corpus search.
     query_topics = _topic_matches(query)  # Identify legal concepts before broad terms are removed.
     candidates: list[tuple[Mapping[str, str], str, str, str]] = []  # Hold source, location, page and text.
+    eligible: list[str] = []  # Track sources that pass the temporal boundary.
     available: list[str] = []  # Track source documents searchable in this run.
     missing: list[str] = []  # Track source documents not yet available locally.
+    excluded_by_date: list[str] = []  # Track sources outside the case-date boundary.
     for document in DOCUMENTS:  # Search every source registered for the project.
+        exclusion_reason = _case_date_exclusion_reason(document, case_date)
+        if exclusion_reason:
+            excluded_by_date.append(f"{document['key']} ({exclusion_reason})")
+            continue
+        eligible.append(document["key"])
         blocks, source_format = _load_document_blocks(document, directory)  # Read the best available local form.
         if not blocks:  # Keep missing sources visible in the coverage report.
             missing.append(document["key"])  # Record this document as unavailable.
@@ -392,12 +420,22 @@ def retrieve_regulations(  # Search local legal texts and return the best matchi
         per_document[document["key"]] = per_document.get(document["key"], 0) + 1  # Count excerpts by source.
     if available:  # Summarize exactly which sources were searchable.
         note = f"Searchable legal sources: {', '.join(available)}."  # Report available local sources.
+    elif eligible:  # Explain that eligible sources are missing locally.
+        note = (
+            f"No eligible legal source text is available locally for case date "
+            f"{case_date.isoformat() if case_date else 'not supplied'}; "
+            "run the explicit official-source download command."
+        )
+    elif case_date is not None:  # Explain that every registered source is outside the date boundary.
+        note = f"No registered legal sources are eligible for case date {case_date.isoformat()}."
     else:  # Explain what must happen before any regulation search can succeed.
         note = "No legal source text is available locally; run the explicit official-source download command."  # Report the missing corpus.
     if missing:  # Add the missing source keys to the coverage note.
         note += f" Not locally available: {', '.join(missing)}."  # Prevent a partial corpus from looking complete.
+    if excluded_by_date:
+        note += f" Excluded by case date: {', '.join(excluded_by_date)}."
     if not selected:  # Distinguish no lexical match from missing source files.
-        note += " No passages matched the query terms."  # Report the empty search result accurately.
+        note += " No eligible passages matched the query terms."  # Report the empty search result accurately.
     return RegulationSearchResult(
         passages=tuple(selected),
         coverage_note=note,

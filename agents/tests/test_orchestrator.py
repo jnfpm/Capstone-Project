@@ -243,6 +243,32 @@ class ReviewCaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unknown prosecution finding"):
                 run_debate(self.context)
 
+    def test_run_debate_rejects_nonpositive_reply_target(self):
+        invalid_reply = DefenseReply(
+            agent="defense",
+            replies=[
+                ReplyFinding(
+                    prosecution_finding=0,
+                    position="disagree",
+                    claim="This target is not a valid finding number.",
+                    evidence_ids=[self.context.evidence[0].id],
+                )
+            ],
+        )
+        with (
+            patch(
+                "agents.orchestrator.create_prosecution_report",
+                return_value=self.prosecution_report,
+            ),
+            patch(
+                "agents.orchestrator.create_defense_report",
+                return_value=self.defense_report,
+            ),
+            patch("agents.orchestrator.create_defense_reply", return_value=invalid_reply),
+        ):
+            with self.assertRaisesRegex(ValueError, "unknown prosecution finding"):
+                run_debate(self.context)
+
     def test_run_debate_does_not_start_reply_if_an_initial_report_fails(self):
         # A failed initial defense report must stop the debate before its reply.
         failure = RuntimeError("Defense report is unavailable.")

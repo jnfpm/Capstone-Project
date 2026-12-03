@@ -1,12 +1,14 @@
-"""Run a prosecution/defense review for one AML model alert.
+"""Run a mediated prosecution/defense review for one AML model alert.
 
 From the repository root:
     python aml/run_agent_review.py --list-alerts
     python aml/run_agent_review.py --row-id 123456
+    python aml/run_agent_review.py --row-id 123456 --no-mediate
 
 The first command lists eligible alerts from the saved test scores. The second
 re-scores that alert with the saved bundle, retrieves its source transactions,
-and sends the evidence to the two configured review agents.
+and sends the evidence through both reviewers, one defense reply and the mediator.
+Use --no-mediate to request only the two independent reviews.
 """
 
 from __future__ import annotations
@@ -64,18 +66,17 @@ def print_report(title: str, report: object) -> None:
         print(f"   Evidence: {', '.join(finding.evidence_ids)}")
 
 
-def review(row_id: int) -> None:
-    """Score one row and pass its supported case evidence to both agents."""
+def review(row_id: int, *, mediate: bool = True) -> None:
+    """Score one row and pass its supported case evidence to the reviewers."""
     # Import here so --help and --list-alerts do not need the provider SDKs.
     from agents.service import review_alert
 
-    # The two agents each draft and revise a report, so allow time for the
-    # provider responses and show that the command has started successfully.
+    workflow = "mediated review" if mediate else "independent reviews"
     print(
-        f"Preparing alert {row_id}; requesting prosecution and defense reviews...",
+        f"Preparing alert {row_id}; requesting {workflow}...",
         flush=True,
     )
-    result = review_alert(row_id)
+    result = review_alert(row_id, mediate=mediate)
     print(f"Alert {result.alert_id} | model score: {result.score:.6f}")
     if result.reasons:
         print("Model explanation (signals, not proof):")
@@ -84,11 +85,29 @@ def review(row_id: int) -> None:
 
     print_report("PROSECUTION REVIEW", result.debate.prosecution)
     print_report("DEFENSE REVIEW", result.debate.defense)
+    if result.defense_reply is not None:
+        print("\nDEFENSE REPLY")
+        for reply in result.defense_reply.replies:
+            print(f"{reply.prosecution_finding}. {reply.position}: {reply.claim}")
+            print(f"   Evidence: {', '.join(reply.evidence_ids)}")
+    if result.mediation is not None:
+        print("\nMEDIATOR ASSESSMENT")
+        for finding in result.mediation.findings:
+            print(
+                f"{finding.prosecution_finding}. {finding.outcome}: "
+                f"{finding.assessment}"
+            )
+            print(f"   Evidence: {', '.join(finding.evidence_ids)}")
+            for question in finding.open_questions:
+                print(f"   Open question: {question}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Select an AML model alert and send its evidence for two-sided review."
+        description=(
+            "Select an AML model alert and send its evidence for two-sided review "
+            "and mediation."
+        )
     )
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument(
@@ -99,8 +118,15 @@ def main() -> None:
     choice.add_argument(
         "--row-id",
         type=int,
-        help="review this prepared transaction row (makes agent API calls)",
+        help="review this prepared transaction row (up to six API calls by default)",
     )
+    parser.add_argument(
+        "--no-mediate",
+        dest="mediate",
+        action="store_false",
+        help="skip the defense reply and mediator; run only the independent reviews",
+    )
+    parser.set_defaults(mediate=True)
     parser.add_argument(
         "--limit",
         type=int,
@@ -114,7 +140,7 @@ def main() -> None:
     if args.list_alerts:
         list_alerts(args.limit)
     else:
-        review(args.row_id)
+        review(args.row_id, mediate=args.mediate)
 
 
 if __name__ == "__main__":
