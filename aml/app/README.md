@@ -1,12 +1,16 @@
-# app/ — the assistant web app (next step)
+# CLEAR chat application
 
-The deliverable the course asks for: a deployed, conversational AI assistant with function-calling tools,
-document understanding and a domain-specific tool suite. It sits on top of `../agents/`:
+Run the app from the repository root:
 
-- the user (an analyst) opens an alert or asks about an account / transfer;
-- the app calls the agents, which call the scorer (`src/sample_modeling.score_transactions`) and the
-  lookup tools on `data/processed/hi_small_joined.parquet`;
-- it shows the score, the model's reasons and the agent's case write-up.
+```bash
+uv run streamlit run aml/app/main.py
+```
 
-The app must never read the ground-truth columns (`Is Laundering`, `Attempt ID`, `Pattern Type`).
-Configuration (API keys) goes in a `.env` file, which is not committed.
+The analyst can chat with the configured model, list saved test alerts, and ask
+the assistant to run the existing mediated review for an alert. The review tool
+can make up to six additional model calls. The app asks the user to agree to the
+provider-data notice before enabling chat.
+
+The assistant may read only the safe alert fields and saved scores. It must never
+read ground-truth columns such as `Is Laundering`, `Attempt ID`, or `Pattern Type`.
+Store provider credentials in the repository-root `.env` file; never commit it.

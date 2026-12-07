@@ -1,0 +1,65 @@
+"""Streamlit chat interface for CLEAR alert review."""
+
+from __future__ import annotations
+
+import streamlit as st
+
+from agents.chat_agent import ChatAgentError, run_chat_turn
+from agents.chat_tools import CHAT_TOOLS
+
+st.set_page_config(page_title="CLEAR AML Assistant", page_icon="🔎")
+st.title("CLEAR AML Assistant")
+st.caption("An AI decision-support tool for reviewing AML alerts.")
+
+st.warning(
+    "Your messages and any alert evidence used by the assistant are sent to the "
+    "configured AI provider. A full alert review may make up to six additional model calls. "
+    "Do not enter unnecessary personal or confidential information."
+)
+consent = st.checkbox(
+    "I understand my messages and selected alert evidence may be sent to the configured AI provider."
+)
+selected_alert_value = st.number_input(
+    "Selected alert row_id (optional)",
+    min_value=0,
+    value=0,
+    step=1,
+    help="Enter an alert row_id, or ask the assistant to list available alerts.",
+)
+selected_alert_id: int | None = int(selected_alert_value) if selected_alert_value else None
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if st.session_state.get("selected_alert_id") != selected_alert_id:
+    st.session_state.messages = []
+    st.session_state.selected_alert_id = selected_alert_id
+
+for message in st.session_state.messages:
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+
+if not consent:
+    st.info("Agree to the data notice before starting a conversation.")
+
+prompt = st.chat_input("Ask about an alert or request a review.", disabled=not consent)
+if prompt:
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    with st.chat_message("user"):
+        st.markdown(prompt)
+
+    with st.chat_message("assistant"), st.spinner("Thinking..."):
+        try:
+            result = run_chat_turn(
+                st.session_state.messages,
+                CHAT_TOOLS,
+                selected_alert_id=selected_alert_id,
+            )
+        except (ChatAgentError, ValueError) as error:
+            st.error(str(error))
+        else:
+            st.markdown(result.text)
+            if result.tools_used:
+                st.caption(f"Tools used: {', '.join(result.tools_used)}")
+            st.session_state.messages.append(
+                {"role": "assistant", "content": result.text}
+            )
