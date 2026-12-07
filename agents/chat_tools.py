@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
+from collections import OrderedDict
+from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 
 import pandas as pd  # type: ignore[import-untyped]
@@ -9,9 +13,23 @@ from anthropic import APIError as AnthropicAPIError
 from google.genai.errors import APIError as GoogleAPIError
 
 from agents.chat_agent import ChatTool, ToolExecutionError
+from agents.decisions import (
+    DECISION_VALUES,
+    MAX_NOTE_LENGTH,
+    latest_decision,
+    record_decision,
+)
+from agents.regulation_retriever import retrieve_regulations
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SCORES_PATH = PROJECT_ROOT / "aml" / "models" / "test_scores.parquet"
+MAX_REGULATION_RESULTS = 10  # Keep tool results small enough for the model's context.
+MAX_PASSAGE_PREVIEW = 600  # Shorten legal passages in alert details; search_regulations gives full text.
+MAX_CACHED_ALERTS = 32  # Bound memory used by cached cases and reviews.
+
+# Shared by every conversation in this process and cleared when the app restarts.
+_CASE_CACHE: OrderedDict = OrderedDict()
+_REVIEW_CACHE: OrderedDict = OrderedDict()
 
 
 def _list_alerts(arguments: dict[str, object]) -> dict[str, object]:
@@ -45,28 +63,90 @@ def _list_alerts(arguments: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _review_alert(arguments: dict[str, object]) -> dict[str, object]:
+def _row_id(arguments: dict[str, object]) -> int:
     row_id = arguments.get("row_id")
     if isinstance(row_id, bool) or not isinstance(row_id, int):
         raise ToolExecutionError("row_id must be an integer.")
+    return row_id
 
-    from agents.service import review_alert
+
+def _remember(cache: OrderedDict, key: int, value: object) -> None:
+    """Keep a value, dropping the oldest one when the cache is full."""
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > MAX_CACHED_ALERTS:
+        cache.popitem(last=False)
+
+
+def _cached_alert_case(row_id: int):
+    """Build an alert's case once per process; failures are not cached."""
+    if row_id in _CASE_CACHE:
+        return _CASE_CACHE[row_id]
+    from agents.service import build_alert_case
 
     try:
-        result = review_alert(row_id)
-    except (
-        AnthropicAPIError,
-        FileNotFoundError,
-        GoogleAPIError,
-        ImportError,
-        KeyError,
-        RuntimeError,
-        ValueError,
-    ) as error:
+        case = build_alert_case(row_id)
+    except (FileNotFoundError, ImportError, LookupError, RuntimeError, ValueError) as error:
         raise ToolExecutionError(str(error)) from error
+    _remember(_CASE_CACHE, row_id, case)
+    return case
+
+
+def _get_alert_details(arguments: dict[str, object]) -> dict[str, object]:
+    row_id = _row_id(arguments)
+    case = _cached_alert_case(row_id)
+    evidence = []
+    for item in case.context.evidence:
+        description = item.description
+        truncated = item.source == "regulation" and len(description) > MAX_PASSAGE_PREVIEW
+        evidence.append(
+            {
+                "id": item.id,
+                "source": item.source,
+                "reference": item.reference,
+                "description": description[:MAX_PASSAGE_PREVIEW] if truncated else description,
+                "truncated": truncated,
+            }
+        )
+    try:
+        current = latest_decision(row_id)
+    except sqlite3.Error as error:
+        raise ToolExecutionError(f"Could not read analyst decisions: {error}") from error
+    return {
+        "alert_id": case.alert_id,
+        "timestamp": case.timestamp.isoformat(),
+        "score": case.score,
+        "model_reasons": list(case.reasons),
+        "evidence": evidence,
+        "current_decision": asdict(current) if current else None,
+        "review_available": row_id in _REVIEW_CACHE,
+    }
+
+
+def _review_alert(arguments: dict[str, object]) -> dict[str, object]:
+    row_id = _row_id(arguments)
+    result = _REVIEW_CACHE.get(row_id)
+    from_cache = result is not None
+    if result is None:
+        from agents.service import review_alert
+
+        try:
+            result = review_alert(row_id)
+        except (
+            AnthropicAPIError,
+            FileNotFoundError,
+            GoogleAPIError,
+            ImportError,
+            LookupError,
+            RuntimeError,
+            ValueError,
+        ) as error:
+            raise ToolExecutionError(str(error)) from error
+        _remember(_REVIEW_CACHE, row_id, result)
 
     return {
         "alert_id": result.alert_id,
+        "from_cache": from_cache,
         "score": result.score,
         "model_reasons": list(result.reasons),
         "prosecution": [
@@ -107,6 +187,90 @@ def _review_alert(arguments: dict[str, object]) -> dict[str, object]:
     }
 
 
+def _record_analyst_decision(arguments: dict[str, object]) -> dict[str, object]:
+    row_id = _row_id(arguments)
+    decision = arguments.get("decision")
+    if decision not in DECISION_VALUES:
+        raise ToolExecutionError(f"decision must be one of: {', '.join(DECISION_VALUES)}.")
+    note = arguments.get("note", "")
+    if not isinstance(note, str) or len(note) > MAX_NOTE_LENGTH:
+        raise ToolExecutionError(f"note must be text of at most {MAX_NOTE_LENGTH} characters.")
+    confirm_change = arguments.get("confirm_change", False)
+    if not isinstance(confirm_change, bool):
+        raise ToolExecutionError("confirm_change must be true or false.")
+
+    try:
+        current = latest_decision(row_id)
+        if current is not None and not confirm_change:
+            return {
+                "status": "confirmation_required",
+                "current_decision": asdict(current),
+                "message": (
+                    "This alert already has a decision. Ask the analyst whether to replace it, "
+                    "and call again with confirm_change=true only if they agree."
+                ),
+            }
+        saved = record_decision(row_id, str(decision), note)
+    except sqlite3.Error as error:
+        raise ToolExecutionError(f"Could not save the decision: {error}") from error
+    return {
+        "status": "recorded",
+        "decision": asdict(saved),
+        "previous_decision": asdict(current) if current else None,
+    }
+
+
+def _search_regulations(arguments: dict[str, object]) -> dict[str, object]:
+    query = arguments.get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise ToolExecutionError(
+            "query must be non-empty text, for example 'suspicious transaction reporting'."
+        )
+    max_results = arguments.get("max_results", 5)
+    if (
+        isinstance(max_results, bool)
+        or not isinstance(max_results, int)
+        or not 1 <= max_results <= MAX_REGULATION_RESULTS
+    ):
+        raise ToolExecutionError(
+            f"max_results must be an integer between 1 and {MAX_REGULATION_RESULTS}."
+        )
+    case_date_text = arguments.get("case_date")
+    case_date = None
+    if case_date_text is not None:
+        try:
+            case_date = date.fromisoformat(str(case_date_text))
+        except ValueError as error:
+            raise ToolExecutionError(
+                f"case_date must use the format YYYY-MM-DD, not {case_date_text!r}."
+            ) from error
+
+    try:
+        result = retrieve_regulations(query, max_results=max_results, case_date=case_date)
+    except (OSError, ValueError) as error:
+        raise ToolExecutionError(f"Regulation search failed: {error}") from error
+
+    return {
+        "query": query,
+        "case_date": case_date.isoformat() if case_date else None,
+        "topics": list(result.query_topics),
+        "coverage_note": result.coverage_note,
+        "passages": [
+            {
+                "evidence_id": passage.evidence_id,
+                "title": passage.title,
+                "article": passage.article,
+                "version": passage.version,
+                "applies_from": passage.applies_from,
+                "case_date_status": passage.temporal_status,
+                "url": passage.url,
+                "text": passage.text,
+            }
+            for passage in result.passages
+        ],
+    }
+
+
 CHAT_TOOLS = (
     ChatTool(
         name="list_alerts",
@@ -120,10 +284,27 @@ CHAT_TOOLS = (
         execute=_list_alerts,
     ),
     ChatTool(
+        name="get_alert_details",
+        description=(
+            "Show one alert's model score, the model's reasons, the alert transaction, related "
+            "transactions from the previous 48 hours, matched regulation excerpts, and the "
+            "analyst's current decision. Makes no model calls: use it before review_alert "
+            "to answer questions about what an alert contains."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {"row_id": {"type": "integer"}},
+            "required": ["row_id"],
+            "additionalProperties": False,
+        },
+        execute=_get_alert_details,
+    ),
+    ChatTool(
         name="review_alert",
         description=(
             "Run the full prosecution, defense, reply, and mediator review for one alert row_id. "
-            "This can make up to six additional model calls."
+            "The first review of an alert can make up to six additional model calls; later "
+            "calls for the same alert return the saved review (from_cache=true) at no cost."
         ),
         parameters={
             "type": "object",
@@ -132,5 +313,51 @@ CHAT_TOOLS = (
             "additionalProperties": False,
         },
         execute=_review_alert,
+    ),
+    ChatTool(
+        name="search_regulations",
+        description=(
+            "Search the saved EU AML legislation and EBA guidelines for passages matching a "
+            "query. Pass case_date (YYYY-MM-DD) to exclude versions dated after the case and "
+            "rules not yet applicable on that date. Keyword search only, not legal advice. "
+            "Reads local files and makes no model calls."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "case_date": {"type": "string", "description": "Alert date as YYYY-MM-DD."},
+                "max_results": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_REGULATION_RESULTS,
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        execute=_search_regulations,
+    ),
+    ChatTool(
+        name="record_analyst_decision",
+        description=(
+            "Save the analyst's decision on an alert: escalate, dismiss, or needs_more_info, "
+            "with an optional note. Call it only when the analyst explicitly states a decision; "
+            "never decide for them. If the alert already has a decision, the result asks for "
+            "confirmation: ask the analyst, then call again with confirm_change=true only if "
+            "they agree. Earlier decisions are kept as history."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "row_id": {"type": "integer"},
+                "decision": {"type": "string", "enum": list(DECISION_VALUES)},
+                "note": {"type": "string", "maxLength": MAX_NOTE_LENGTH},
+                "confirm_change": {"type": "boolean"},
+            },
+            "required": ["row_id", "decision"],
+            "additionalProperties": False,
+        },
+        execute=_record_analyst_decision,
     ),
 )

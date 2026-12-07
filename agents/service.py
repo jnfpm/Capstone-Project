@@ -129,22 +129,29 @@ def _load_day(
     return features.reset_index(drop=True), meta
 
 
-def review_alert(
+@dataclass(frozen=True)
+class AlertCase:
+    """Everything prepared for one alert before any language-model call."""
+
+    alert_id: str
+    timestamp: pd.Timestamp
+    score: float
+    reasons: tuple[str, ...]
+    context: CaseContext
+
+
+def build_alert_case(
     row_id: int,
     *,
     features_dir: Path = DEFAULT_FEATURES_DIR,
     model_path: Path = DEFAULT_MODEL_PATH,
     related_transactions: Sequence[Mapping[str, object]] | None = None,  # None enables automatic source retrieval.
     joined_path: Path = DEFAULT_JOINED_PATH,  # Allow a caller to select the joined source dataset.
-    text_generator: TextGenerator | None = None,
-    mediate: bool = True,
-) -> AlertReview:
-    """Score one prepared transaction and create its agent review.
+) -> AlertCase:
+    """Score one prepared transaction and assemble its evidence, without model calls.
 
     The scorer evaluates the target alongside all prepared rows from that day,
-    because alert selection uses a daily top-k budget. By default, the service
-    also runs one defense reply and a mediator assessment. Set ``mediate=False``
-    to request only the independent prosecution and defense reports.
+    because alert selection uses a daily top-k budget.
     """
     if isinstance(row_id, bool) or not isinstance(row_id, int):
         raise TypeError("row_id must be an integer.")
@@ -253,6 +260,48 @@ def review_alert(
             },
         ] + [passage.as_evidence() for passage in regulation_result.passages],  # Add the retrieved legal passages.
     )
+
+    reasons = model_output.get("reasons")
+    if isinstance(reasons, str):
+        reason_list = (reasons,)
+    elif isinstance(reasons, Sequence):
+        reason_list = tuple(str(reason) for reason in reasons)
+    else:
+        reason_list = ()
+
+    return AlertCase(
+        alert_id=str(row_id),
+        timestamp=timestamp,
+        score=float(model_output["score"]),
+        reasons=reason_list,
+        context=context,
+    )
+
+
+def review_alert(
+    row_id: int,
+    *,
+    features_dir: Path = DEFAULT_FEATURES_DIR,
+    model_path: Path = DEFAULT_MODEL_PATH,
+    related_transactions: Sequence[Mapping[str, object]] | None = None,  # None enables automatic source retrieval.
+    joined_path: Path = DEFAULT_JOINED_PATH,  # Allow a caller to select the joined source dataset.
+    text_generator: TextGenerator | None = None,
+    mediate: bool = True,
+) -> AlertReview:
+    """Build one alert's case, then create its agent review.
+
+    By default, the service also runs one defense reply and a mediator
+    assessment. Set ``mediate=False`` to request only the independent
+    prosecution and defense reports.
+    """
+    case = build_alert_case(
+        row_id,
+        features_dir=features_dir,
+        model_path=model_path,
+        related_transactions=related_transactions,
+        joined_path=joined_path,
+    )
+    context = case.context
     if mediate:
         mediated = run_mediated_debate(context, text_generator=text_generator)
         debate = DebateResult(
@@ -266,18 +315,10 @@ def review_alert(
         defense_reply = None
         mediation = None
 
-    reasons = model_output.get("reasons")
-    if isinstance(reasons, str):
-        reason_list = (reasons,)
-    elif isinstance(reasons, Sequence):
-        reason_list = tuple(str(reason) for reason in reasons)
-    else:
-        reason_list = ()
-
     return AlertReview(
-        alert_id=str(row_id),
-        score=float(model_output["score"]),
-        reasons=reason_list,
+        alert_id=case.alert_id,
+        score=case.score,
+        reasons=case.reasons,
         debate=debate,
         defense_reply=defense_reply,
         mediation=mediation,
