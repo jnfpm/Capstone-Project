@@ -1,0 +1,86 @@
+# Tracing
+
+CLEAR records what happens in each chat request with
+[Langfuse Cloud EU](https://cloud.langfuse.com), through its Python SDK
+(`langfuse==5.3.0`). All Langfuse code is in `agents/tracing.py`; other modules
+use its helpers.
+
+## What a trace contains
+
+Every analyst message produces **one trace**, named `chat-turn`, linked to its
+conversation by a session ID. A conversation starts when the app opens or the
+selected alert changes.
+
+```
+chat-turn                          trace: question, answer, outcome, tools used
+├─ chat-model-call                 generation: model, messages, response, tokens, stop reason
+├─ review_alert                    tool: arguments, result
+│  ├─ prosecution report
+│  │  ├─ prosecution draft         step: model call + parsing + evidence-ID checks
+│  │  │  └─ model-call             generation
+│  │  └─ prosecution revision
+│  │     └─ model-call
+│  ├─ defense report               (same as prosecution)
+│  ├─ defense reply
+│  │  └─ model-call
+│  └─ mediator
+│     └─ model-call
+└─ chat-model-call                 generation: final answer
+```
+
+Every observation records its timing.
+
+| Where | Source |
+|---|---|
+| Trace (`chat-turn`) | `run_chat_turn` in `agents/chat_agent.py` |
+| Chat model calls | `_run_anthropic_turn` / `_run_google_turn` in `agents/chat_agent.py` |
+| Tool calls | `execute_tool` in `agents/chat_agent.py` |
+| Debate steps | `agents/orchestrator.py` and `generate_report` in `agents/llm.py` |
+| Debate model calls | `_generate_text` in `agents/llm.py` |
+
+## How failures appear
+
+| Level | Meaning | Example |
+|---|---|---|
+| `WARNING` | A failure the code handled: the tool returned an error the assistant can explain | Missing data, invalid `row_id` |
+| `ERROR` | An exception left that step; the message is in `status_message` | Provider error, response cut at the token limit, a report citing an unknown evidence ID |
+
+How each request ended:
+- An answered request has `metadata.outcome = "answered"` and the tools it used.
+- A failed request is marked `ERROR` on the `chat-turn` trace, and on the step where the failure started.
+
+To find a failure, filter traces by level in Langfuse, open the trace, and
+follow it down to the step marked `ERROR` or `WARNING`.
+
+## Policies
+
+- **Prompts and responses are recorded.** The application uses the synthetic
+  IBM AML dataset, which contains no real people. For real customer data, set
+  `TRACE_CONTENT=false`. Inputs and outputs are then replaced with
+  `[hidden: TRACE_CONTENT=false]`. Timing, tokens, models, levels and errors
+  are still recorded.
+- **Traces are kept for 30 days.** This is the data-access period of the
+  Langfuse Hobby plan.
+- **Data stays in the EU.** The project uses the EU region,
+  `https://cloud.langfuse.com`.
+- **Users are told.** The app's data notice says that conversations are
+  recorded for monitoring for 30 days.
+- **Never recorded:** API keys.
+
+## Configuration
+
+Add to `.env`:
+
+```dotenv
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_BASE_URL=https://cloud.langfuse.com
+TRACE_CONTENT=true
+```
+
+Tracing is turned on by `tracing.enable()` in the Streamlit app (`aml/app/main.py`).
+It stays off when:
+- the Langfuse keys are missing, in which case the app still works without traces;
+- the code runs in offline tests or scripts, which never call `enable()` and so never send traces.
+
+The app sends each request's trace when the request finishes (`tracing.flush()`).

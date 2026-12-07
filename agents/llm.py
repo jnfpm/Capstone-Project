@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 
-from agents import config
+from agents import config, tracing
 from agents.contracts import (
     MEDIATION_JSON_SCHEMA,
     REPORT_JSON_SCHEMA,
@@ -46,7 +46,20 @@ def _generate_text(
     schema = REPORT_JSON_SCHEMA if json_schema is None else json_schema
     if not config.API_KEY:
         raise RuntimeError(f"{config.KEY_NAME} is empty. Add it to the project .env file.")
+    # One generation per provider call: model, prompts, response, tokens and errors.
+    with tracing.observation(
+        "model-call",
+        as_type="generation",
+        model=config.MODEL,
+        input={"system": system_prompt, "user": user_prompt},
+    ) as generation:
+        return _call_provider(system_prompt, user_prompt, schema, generation)
 
+
+def _call_provider(
+    system_prompt: str, user_prompt: str, schema: dict, generation: tracing.Observation
+) -> str:
+    """Make the provider request and record its response on the generation."""
     if config.PROVIDER == "google":
         from google import genai
 
@@ -59,6 +72,7 @@ def _generate_text(
                 "response_mime_type": "application/json",
             },
         )
+        generation.update(output=response.text, usage_details=tracing.google_usage(response))
         if not response.text:
             raise RuntimeError("Google returned an empty response.")
         return response.text
@@ -76,6 +90,14 @@ def _generate_text(
             messages=[{"role": "user", "content": user_prompt}],
             output_config={"format": {"type": "json_schema", "schema": schema}},
         )
+        text = "".join(
+            block.text for block in response.content if getattr(block, "type", None) == "text"
+        )
+        generation.update(
+            output=text,
+            usage_details=tracing.anthropic_usage(response),
+            metadata={"stop_reason": response.stop_reason},
+        )
         # A token-limited response is incomplete even if its text happens to
         # parse as JSON. Reject it before parsing rather than repairing or
         # silently accepting a partial report. Retrying is a separate decision.
@@ -86,9 +108,6 @@ def _generate_text(
                 "The report is incomplete and was not accepted. "
                 "Increase the budget or reduce the requested output before retrying."
             )
-        text = "".join(
-            block.text for block in response.content if getattr(block, "type", None) == "text"
-        )
         if not text:
             raise RuntimeError("Anthropic returned an empty response.")
         return text
@@ -155,11 +174,13 @@ def generate_report(
     user_prompt = build_user_prompt(agent, evidence_json)
     # Step 2: use the fake function in tests, or the real API in a live review.
     generate = text_generator or _generate_text
-    response_text = generate(SYSTEM_PROMPTS[agent], user_prompt)
-    # Step 3: check the draft before asking the model to edit it.
-    # A broken draft stops here; it is not silently accepted.
-    report = _parse_report(response_text, agent)
-    validate_report(report, evidence)
+    # Each step is traced, so a failed check is visible on the step that failed.
+    with tracing.observation(f"{agent} draft"):
+        response_text = generate(SYSTEM_PROMPTS[agent], user_prompt)
+        # Step 3: check the draft before asking the model to edit it.
+        # A broken draft stops here; it is not silently accepted.
+        report = _parse_report(response_text, agent)
+        validate_report(report, evidence)
 
 # Step 4: ask the same model to edit its own draft ONCE.
     # It checks wording and references using the original facts.
@@ -168,11 +189,12 @@ def generate_report(
     revision_prompt = build_revision_prompt(
         agent, json.dumps(asdict(report), ensure_ascii=False), evidence_json
     )
-    revised_text = generate(REVISION_SYSTEM_PROMPTS[agent], revision_prompt)
-    # Step 5: check and return the revised version, not the original draft.
-    # If this check fails, report the error instead of hiding it.
-    revised_report = _parse_report(revised_text, agent)
-    validate_report(revised_report, evidence)
+    with tracing.observation(f"{agent} revision"):
+        revised_text = generate(REVISION_SYSTEM_PROMPTS[agent], revision_prompt)
+        # Step 5: check and return the revised version, not the original draft.
+        # If this check fails, report the error instead of hiding it.
+        revised_report = _parse_report(revised_text, agent)
+        validate_report(revised_report, evidence)
     return revised_report
 
 
