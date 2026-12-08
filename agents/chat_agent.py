@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from agents import config
+from agents import config, tracing
 
 MAX_TOOL_CALLS_PER_TURN = 1
 
@@ -49,7 +49,25 @@ def execute_tool(
     arguments: object,
     tools: Sequence[ChatTool],
 ) -> dict[str, object]:
-    """Execute one registered tool and return tool failures as readable results."""
+    """Execute one registered tool and return tool failures as readable results.
+
+    Each call is traced as a tool span. A returned error is a failure the code
+    handles, so it is marked WARNING rather than ERROR.
+    """
+    with tracing.observation(name, as_type="tool", input=arguments) as span:
+        result = _execute_tool(name, arguments, tools)
+        if "error" in result:
+            span.update(output=result, level="WARNING", status_message=str(result["error"]))
+        else:
+            span.update(output=result)
+        return result
+
+
+def _execute_tool(
+    name: str,
+    arguments: object,
+    tools: Sequence[ChatTool],
+) -> dict[str, object]:
     tool = next((candidate for candidate in tools if candidate.name == name), None)
     if tool is None:
         return {"error": f"Unknown tool: {name}."}
@@ -67,8 +85,30 @@ def run_chat_turn(
     tools: Sequence[ChatTool],
     *,
     selected_alert_id: int | None = None,
+    session_id: str | None = None,
 ) -> ChatResult:
-    """Answer one user turn, allowing at most one tool call."""
+    """Answer one user turn, allowing at most one tool call.
+
+    Each call is one trace, linked to its conversation through session_id.
+    """
+    last = messages[-1] if messages else None
+    question = last.get("content") if isinstance(last, Mapping) else None
+    with tracing.request_trace("chat-turn", session_id=session_id, input=question) as trace:
+        trace.update(metadata={"selected_alert_id": selected_alert_id})
+        result = _run_chat_turn(messages, tools, selected_alert_id=selected_alert_id)
+        trace.update(
+            output=result.text,
+            metadata={"outcome": "answered", "tools_used": list(result.tools_used)},
+        )
+        return result
+
+
+def _run_chat_turn(
+    messages: Sequence[Mapping[str, str]],
+    tools: Sequence[ChatTool],
+    *,
+    selected_alert_id: int | None,
+) -> ChatResult:
     if not config.API_KEY:
         raise ChatAgentError(f"{config.KEY_NAME} is empty. Add it to the project .env file.")
     if not messages:
@@ -123,22 +163,34 @@ def _run_google_turn(
     tools_used: list[str] = []
 
     for tool_call_count in range(MAX_TOOL_CALLS_PER_TURN + 1):
-        try:
-            request_config = types.GenerateContentConfig.model_validate(
-                {
-                    "system_instruction": system_prompt,
-                    "tools": tool_config
-                    if tool_call_count < MAX_TOOL_CALLS_PER_TURN
-                    else None,
-                }
+        with tracing.observation(
+            "chat-model-call",
+            as_type="generation",
+            model=config.MODEL,
+            input=tracing.to_jsonable(contents),
+        ) as generation:
+            try:
+                request_config = types.GenerateContentConfig.model_validate(
+                    {
+                        "system_instruction": system_prompt,
+                        "tools": tool_config
+                        if tool_call_count < MAX_TOOL_CALLS_PER_TURN
+                        else None,
+                    }
+                )
+                response = client.models.generate_content(
+                    model=config.MODEL,
+                    contents=contents,
+                    config=request_config,
+                )
+            except genai.errors.APIError as error:
+                raise ChatAgentError(f"The Google model request failed: {error}") from error
+            candidate = response.candidates[0] if response.candidates else None
+            generation.update(
+                output=tracing.to_jsonable(getattr(candidate, "content", None)),
+                usage_details=tracing.google_usage(response),
+                metadata={"finish_reason": str(getattr(candidate, "finish_reason", None))},
             )
-            response = client.models.generate_content(
-                model=config.MODEL,
-                contents=contents,
-                config=request_config,
-            )
-        except genai.errors.APIError as error:
-            raise ChatAgentError(f"The Google model request failed: {error}") from error
 
         candidate = response.candidates[0] if response.candidates else None
         content = candidate.content if candidate is not None else None
@@ -226,18 +278,31 @@ def _run_anthropic_turn(
     tools_used: list[str] = []
 
     for tool_call_count in range(MAX_TOOL_CALLS_PER_TURN + 1):
-        try:
-            response = client.messages.create(
-                model=config.MODEL,
-                max_tokens=config.ANTHROPIC_MAX_TOKENS,
-                system=system_prompt,
-                messages=conversation,
-                tools=tool_specs if tool_call_count < MAX_TOOL_CALLS_PER_TURN else [],
+        with tracing.observation(
+            "chat-model-call",
+            as_type="generation",
+            model=config.MODEL,
+            input=tracing.to_jsonable(conversation),
+        ) as generation:
+            try:
+                response = client.messages.create(
+                    model=config.MODEL,
+                    max_tokens=config.ANTHROPIC_MAX_TOKENS,
+                    system=system_prompt,
+                    messages=conversation,
+                    tools=tool_specs if tool_call_count < MAX_TOOL_CALLS_PER_TURN else [],
+                )
+            except anthropic.APIError as error:
+                raise ChatAgentError(f"The Anthropic model request failed: {error}") from error
+            generation.update(
+                output=tracing.to_jsonable(response.content),
+                usage_details=tracing.anthropic_usage(response),
+                metadata={"stop_reason": response.stop_reason},
             )
-        except anthropic.APIError as error:
-            raise ChatAgentError(f"The Anthropic model request failed: {error}") from error
-        if response.stop_reason == "max_tokens":
-            raise ChatAgentError("The model response reached its token limit and was incomplete.")
+            if response.stop_reason == "max_tokens":
+                raise ChatAgentError(
+                    "The model response reached its token limit and was incomplete."
+                )
 
         tool_uses = [block for block in response.content if isinstance(block, ToolUseBlock)]
         if not tool_uses:

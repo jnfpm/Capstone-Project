@@ -52,3 +52,9 @@ if ANTHROPIC_MAX_TOKENS <= 0:
 DECISIONS_DB_PATH = Path(
     os.getenv("DECISIONS_DB_PATH", str(ROOT / "data" / "analyst_decisions.sqlite3"))
 )
+
+# Tracing policy (see docs/TRACING.md). Langfuse reads its own keys from .env:
+# LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_BASE_URL.
+# Prompts and responses are recorded because the data is the synthetic IBM AML
+# dataset. Set TRACE_CONTENT=false to keep them out of traces (for real data).
+TRACE_CONTENT = os.getenv("TRACE_CONTENT", "true").strip().lower() not in ("false", "0", "no")
