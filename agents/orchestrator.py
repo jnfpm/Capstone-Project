@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from agents import tracing
 from agents.case_context import CaseContext
 from agents.contracts import (
     AgentReport,
@@ -33,9 +34,11 @@ def review_case(
     evidence = list(context.evidence)
     # Each create_report call does two steps inside llm.py: draft, then edit.
     # Run prosecution first, then defense. Pass the same case to both.
-    prosecution = create_prosecution_report(context, text_generator=text_generator)
+    with tracing.observation("prosecution report"):
+        prosecution = create_prosecution_report(context, text_generator=text_generator)
     # Do not pass prosecution here: defense must make its own assessment.
-    defense = create_defense_report(context, text_generator=text_generator)
+    with tracing.observation("defense report"):
+        defense = create_defense_report(context, text_generator=text_generator)
 
     # Check both reports again at the point where they are combined.
     validate_report(prosecution, evidence)
@@ -61,10 +64,11 @@ def run_debate(
     # review_case completes and validates BOTH reports before the reply begins.
     # The original defense report therefore cannot read prosecution's arguments.
     initial = review_case(context, text_generator=text_generator)
-    reply = create_defense_reply(
-        context, initial.prosecution, initial.defense, text_generator=text_generator
-    )
-    validate_reply(reply, initial.prosecution, context.evidence)
+    with tracing.observation("defense reply"):
+        reply = create_defense_reply(
+            context, initial.prosecution, initial.defense, text_generator=text_generator
+        )
+        validate_reply(reply, initial.prosecution, context.evidence)
     # There is no loop, judge or second rebuttal. If any stage fails, its error
     # reaches the caller; an incomplete debate is not returned as a success.
     return SingleRoundDebateResult(initial.prosecution, initial.defense, reply)
@@ -83,15 +87,16 @@ def run_mediated_debate(
 ) -> MediatedDebateResult:
     """Run the existing debate, then synthesize each prosecution finding once."""
     debate = run_debate(context, text_generator=text_generator)
-    mediation = create_mediator_resolution(
-        context, debate, text_generator=text_generator
-    )
-    validate_mediation(
-        mediation,
-        debate.prosecution,
-        debate.defense,
-        debate.defense_reply,
-        context.evidence,
-    )
+    with tracing.observation("mediator"):
+        mediation = create_mediator_resolution(
+            context, debate, text_generator=text_generator
+        )
+        validate_mediation(
+            mediation,
+            debate.prosecution,
+            debate.defense,
+            debate.defense_reply,
+            context.evidence,
+        )
     # Keep incomplete or invalid mediation visible as an error, never a success-shaped result.
     return MediatedDebateResult(debate=debate, mediation=mediation)
