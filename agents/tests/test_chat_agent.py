@@ -99,6 +99,44 @@ class ChatToolTests(unittest.TestCase):
         tool_result = client.messages.create.call_args_list[1].kwargs["messages"][-1]
         self.assertEqual(tool_result["content"][0]["type"], "tool_result")
 
+    def test_anthropic_chains_tools_across_rounds_and_in_parallel(self):
+        from anthropic.types import TextBlock, ToolUseBlock
+
+        def tool_use(tool_id):
+            return ToolUseBlock(type="tool_use", id=tool_id, name="echo", input={"value": tool_id})
+
+        client = SimpleNamespace(
+            messages=SimpleNamespace(
+                create=Mock(
+                    side_effect=[
+                        # Round 1: two tools at once. Round 2: one more tool. Then the answer.
+                        SimpleNamespace(content=[tool_use("a"), tool_use("b")], stop_reason="tool_use"),
+                        SimpleNamespace(content=[tool_use("c")], stop_reason="tool_use"),
+                        SimpleNamespace(
+                            content=[TextBlock(type="text", text="Done.")], stop_reason="end_turn"
+                        ),
+                    ]
+                )
+            )
+        )
+        with patch("anthropic.Anthropic", return_value=client):
+            result = _run_anthropic_turn(
+                [{"role": "user", "content": "Check two alerts, then a third."}],
+                [_echo_tool()],
+                "Test assistant.",
+            )
+
+        self.assertEqual(result.text, "Done.")
+        self.assertEqual(result.tools_used, ("echo", "echo", "echo"))
+        # Each round's results go back in one message: two results, then one.
+        conversation = client.messages.create.call_args_list[-1].kwargs["messages"]
+        tool_result_messages = [
+            message
+            for message in conversation
+            if message["role"] == "user" and isinstance(message["content"], list)
+        ]
+        self.assertEqual([len(message["content"]) for message in tool_result_messages], [2, 1])
+
     def test_google_tool_call_runs_and_returns_final_answer(self):
         first_response = SimpleNamespace(
             candidates=[
