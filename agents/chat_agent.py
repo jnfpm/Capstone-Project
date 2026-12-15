@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from agents import config, tracing
 
-MAX_TOOL_CALLS_PER_TURN = 1
+MAX_TOOL_ROUNDS_PER_TURN = 5
 
 CHAT_SYSTEM_PROMPT = """You are CLEAR, an assistant for AML alert analysts.
 Answer using the conversation and tool results. Do not invent case facts or legal
@@ -87,7 +87,7 @@ def run_chat_turn(
     selected_alert_id: int | None = None,
     session_id: str | None = None,
 ) -> ChatResult:
-    """Answer one user turn, allowing at most one tool call.
+    """Answer one user turn, letting the model chain tools for several rounds.
 
     Each call is one trace, linked to its conversation through session_id.
     """
@@ -162,7 +162,7 @@ def _run_google_turn(
     )
     tools_used: list[str] = []
 
-    for tool_call_count in range(MAX_TOOL_CALLS_PER_TURN + 1):
+    for tool_call_count in range(MAX_TOOL_ROUNDS_PER_TURN + 1):
         with tracing.observation(
             "chat-model-call",
             as_type="generation",
@@ -174,7 +174,7 @@ def _run_google_turn(
                     {
                         "system_instruction": system_prompt,
                         "tools": tool_config
-                        if tool_call_count < MAX_TOOL_CALLS_PER_TURN
+                        if tool_call_count < MAX_TOOL_ROUNDS_PER_TURN
                         else None,
                     }
                 )
@@ -201,45 +201,23 @@ def _run_google_turn(
             if not answer:
                 raise ChatAgentError("The Google model returned no text response.")
             return ChatResult(answer, tuple(tools_used))
-        if tool_call_count == MAX_TOOL_CALLS_PER_TURN:
+        if tool_call_count == MAX_TOOL_ROUNDS_PER_TURN:
             raise ChatAgentError("The model requested another tool after the per-turn limit.")
         if content is None:
             raise ChatAgentError("The Google model returned a tool call without message content.")
 
         contents.append(content)
-        if len(function_calls) > 1:
-            for function_call in function_calls:
-                if not function_call.name:
-                    raise ChatAgentError("The Google model returned a tool call without a name.")
-                contents.append(
-                    types.Content(
-                        role="user",
-                        parts=[
-                            types.Part.from_function_response(
-                                name=function_call.name,
-                                response={"error": "Only one tool can run per chat turn."},
-                            )
-                        ],
-                    )
-                )
-            continue
-
-        function_call = function_calls[0]
-        if not function_call.name:
-            raise ChatAgentError("The Google model returned a tool call without a name.")
-        result = execute_tool(function_call.name, function_call.args, tools)
-        tools_used.append(function_call.name)
-        contents.append(
-            types.Content(
-                role="user",
-                parts=[
-                    types.Part.from_function_response(
-                        name=function_call.name,
-                        response=result,
-                    )
-                ],
+        # Run every tool the model asked for, and send all results back together.
+        result_parts = []
+        for function_call in function_calls:
+            if not function_call.name:
+                raise ChatAgentError("The Google model returned a tool call without a name.")
+            result = execute_tool(function_call.name, function_call.args, tools)
+            tools_used.append(function_call.name)
+            result_parts.append(
+                types.Part.from_function_response(name=function_call.name, response=result)
             )
-        )
+        contents.append(types.Content(role="user", parts=result_parts))
 
     raise ChatAgentError("The model did not complete the chat turn.")
 
@@ -277,7 +255,7 @@ def _run_anthropic_turn(
     ]
     tools_used: list[str] = []
 
-    for tool_call_count in range(MAX_TOOL_CALLS_PER_TURN + 1):
+    for tool_call_count in range(MAX_TOOL_ROUNDS_PER_TURN + 1):
         with tracing.observation(
             "chat-model-call",
             as_type="generation",
@@ -290,7 +268,7 @@ def _run_anthropic_turn(
                     max_tokens=config.ANTHROPIC_MAX_TOKENS,
                     system=system_prompt,
                     messages=conversation,
-                    tools=tool_specs if tool_call_count < MAX_TOOL_CALLS_PER_TURN else [],
+                    tools=tool_specs if tool_call_count < MAX_TOOL_ROUNDS_PER_TURN else [],
                 )
             except anthropic.APIError as error:
                 raise ChatAgentError(f"The Anthropic model request failed: {error}") from error
@@ -312,7 +290,7 @@ def _run_anthropic_turn(
             if not answer:
                 raise ChatAgentError("The Anthropic model returned no text response.")
             return ChatResult(answer, tuple(tools_used))
-        if tool_call_count == MAX_TOOL_CALLS_PER_TURN:
+        if tool_call_count == MAX_TOOL_ROUNDS_PER_TURN:
             raise ChatAgentError("The model requested another tool after the per-turn limit.")
 
         assistant_content: list[TextBlockParam | ToolUseBlockParam] = []
@@ -331,26 +309,18 @@ def _run_anthropic_turn(
         conversation.append(
             AssistantMessageParam(role="assistant", content=assistant_content)
         )
-        if len(tool_uses) > 1:
-            results: list[ToolResultBlockParam] = [
-                ToolResultBlockParam(
-                    type="tool_result",
-                    tool_use_id=tool_use.id,
-                    content=json.dumps({"error": "Only one tool can run per chat turn."}),
-                )
-                for tool_use in tool_uses
-            ]
-        else:
-            tool_use = tool_uses[0]
+        # Run every tool the model asked for, and send all results back together.
+        results: list[ToolResultBlockParam] = []
+        for tool_use in tool_uses:
             result = execute_tool(tool_use.name, tool_use.input, tools)
             tools_used.append(tool_use.name)
-            results = [
+            results.append(
                 ToolResultBlockParam(
                     type="tool_result",
                     tool_use_id=tool_use.id,
                     content=json.dumps(result, ensure_ascii=False),
                 )
-            ]
+            )
         conversation.append(UserMessageParam(role="user", content=results))
 
     raise ChatAgentError("The model did not complete the chat turn.")
