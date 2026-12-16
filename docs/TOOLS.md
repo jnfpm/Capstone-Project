@@ -58,7 +58,7 @@ Runs the existing mediated review for one model alert by calling
   - Returns an error if the row is missing, is not an eligible model alert,
     required local data is unavailable, or a model request fails.
 - **External calls**
-  - A successful mediated review can make up to six model calls, in addition to
+  - A successful mediated review can make up to 18 model calls, in addition to
     the chat request. The application asks the user to agree to the provider-data
     notice before enabling chat.
 - **Saved reviews**
@@ -126,3 +126,26 @@ states a decision; the agents never decide.
   - None.
 - **Retries**
   - Not retried automatically: repeating a save would record it twice.
+
+## Investigation tools
+
+Only prosecution and defense receive this separate list. Each tool returns
+`evidence` (ID, source, reference, description) and a coverage note, or an
+`error` the reviewer can act on. Empty results do not prove absence.
+All lookups are local and read-only. The model cannot select accounts, files,
+dates or transaction columns. No tool can record a decision or start a review.
+
+| Tool | Parameters | Result and limits |
+|---|---|---|
+| get_alert_details | none | Alert facts, documents and coverage notes from this case. Unlike the chat tool, no analyst decisions. |
+| get_transaction_history | none | Supplied transaction facts, including the target if present. The default service includes up to 20 prior transfers from 48 hours. |
+| get_model_explanation | none | Available flag, score and reasons. |
+| get_regulations | none | Original case passages, possibly empty. |
+| get_extended_history | none | Up to 20 newest transfers involving either original account from seven days inclusive to 48 hours exclusive before the alert. Includes a truncation note. Unavailable for fictional or caller-supplied histories. |
+| search_regulations | query, 1–300 nonblank characters | Up to five local passages filtered by the original alert date. Rejects missing or invalid dates. |
+
+Invalid arguments, unavailable sources and exhausted lookup budgets return errors.
+Each reviewer has five tool rounds and up to eight lookup attempts. Repeated
+successful queries reuse the private cache and consume an attempt. A conflicting
+evidence ID stops the review. The chat review result includes `cited_evidence`
+so the analyst can check additional sources even when the result is cached.

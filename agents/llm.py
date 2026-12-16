@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from agents import config, tracing
 from agents.contracts import (
@@ -35,6 +35,43 @@ from agents.prompts import (
 # Tests can supply a fake function with the same two text inputs as the API.
 # This lets us test the flow without sending requests or spending API credit.
 TextGenerator = Callable[[str, str], str]
+
+
+class _Citations:
+    """Keep long evidence IDs out of model responses without dropping facts."""
+
+    def __init__(self, evidence: Sequence[Evidence], *, compact: bool):
+        # E1 means the first fact in THIS packet only. The two agents may
+        # see different evidence, so never share their short labels.
+        self.encode = {
+            item.id: f"E{i}" if compact else item.id
+            for i, item in enumerate(evidence, start=1)
+        }
+        self.decode = {label: original for original, label in self.encode.items()}
+        self.json = json.dumps(
+            [asdict(replace(item, id=self.encode[item.id])) for item in evidence],
+            ensure_ascii=False,
+        )
+
+    def for_prompt(self, report: AgentReport | DefenseReply):
+        # The reply and mediator use a new, shared packet. Relabel the
+        # previous arguments to match it, without changing the saved reports.
+        if isinstance(report, DefenseReply):
+            return replace(report, replies=self._translate(report.replies, self.encode))
+        return replace(report, findings=self._translate(report.findings, self.encode))
+
+    def restore(self, items):
+        return self._translate(items, self.decode)
+
+    @staticmethod
+    def _translate(items, mapping):
+        try:
+            return [
+                replace(item, evidence_ids=[mapping[key] for key in item.evidence_ids])
+                for item in items
+            ]
+        except KeyError as error:
+            raise ValueError(f"unknown evidence IDs: {error.args[0]!r}") from error
 
 
 def _generate_text(
@@ -159,19 +196,9 @@ def generate_report(
 
     # Step 1: turn the supplied facts into text that the model can read.
     # Both the first draft and its revision receive this same evidence text.
-    evidence_json = json.dumps(
-        [
-            {
-                "id": item.id,
-                "source": item.source,
-                "reference": item.reference,
-                "description": item.description,
-            }
-            for item in evidence
-        ],
-        ensure_ascii=False,
-    )
-    user_prompt = build_user_prompt(agent, evidence_json)
+    # Scripted tests use their original fixture IDs. Live calls use short labels.
+    citations = _Citations(evidence, compact=text_generator is None)
+    user_prompt = build_user_prompt(agent, citations.json)
     # Step 2: use the fake function in tests, or the real API in a live review.
     generate = text_generator or _generate_text
     # Each step is traced, so a failed check is visible on the step that failed.
@@ -180,20 +207,21 @@ def generate_report(
         # Step 3: check the draft before asking the model to edit it.
         # A broken draft stops here; it is not silently accepted.
         report = _parse_report(response_text, agent)
-        validate_report(report, evidence)
+        validate_report(replace(report, findings=citations.restore(report.findings)), evidence)
 
-# Step 4: ask the same model to edit its own draft ONCE.
+    # Step 4: ask the same model to edit its own draft ONCE.
     # It checks wording and references using the original facts.
     # It never sees the other agent's report. This is not a debate.
     # Editing can still make mistakes, so the revised report needs checking too.
     revision_prompt = build_revision_prompt(
-        agent, json.dumps(asdict(report), ensure_ascii=False), evidence_json
+        agent, json.dumps(asdict(report), ensure_ascii=False), citations.json
     )
     with tracing.observation(f"{agent} revision"):
         revised_text = generate(REVISION_SYSTEM_PROMPTS[agent], revision_prompt)
         # Step 5: check and return the revised version, not the original draft.
         # If this check fails, report the error instead of hiding it.
         revised_report = _parse_report(revised_text, agent)
+        revised_report = replace(revised_report, findings=citations.restore(revised_report.findings))
         validate_report(revised_report, evidence)
     return revised_report
 
@@ -211,8 +239,10 @@ def generate_defense_reply(
         raise ValueError("debate requires prosecution and defense reports in that order.")
     validate_report(prosecution, evidence)
     validate_report(defense, evidence)
-    evidence_json = json.dumps([asdict(item) for item in evidence], ensure_ascii=False)
-    prompt = build_defense_reply_prompt(prosecution, defense, evidence_json)
+    citations = _Citations(evidence, compact=text_generator is None)
+    prompt = build_defense_reply_prompt(
+        citations.for_prompt(prosecution), citations.for_prompt(defense), citations.json
+    )
     # Keep the two-argument fake-generator interface used by offline tests.
     if text_generator is not None:
         response = text_generator(DEFENSE_REPLY_SYSTEM_PROMPT, prompt)
@@ -241,7 +271,7 @@ def generate_defense_reply(
         ):
             raise ValueError("Reply evidence_ids must be a list of strings.")
         replies.append(ReplyFinding(**item))
-    reply = DefenseReply(agent="defense", replies=replies)
+    reply = DefenseReply(agent="defense", replies=citations.restore(replies))
     # This validates structure and references. Human review still checks meaning.
     validate_reply(reply, prosecution, evidence)
     return reply
@@ -260,8 +290,11 @@ def generate_mediator_resolution(
     validate_report(prosecution, evidence)
     validate_report(defense, evidence)
     validate_reply(reply, prosecution, evidence)
-    evidence_json = json.dumps([asdict(item) for item in evidence], ensure_ascii=False)
-    prompt = build_mediator_prompt(prosecution, defense, reply, evidence_json)
+    citations = _Citations(evidence, compact=text_generator is None)
+    prompt = build_mediator_prompt(
+        citations.for_prompt(prosecution), citations.for_prompt(defense),
+        citations.for_prompt(reply), citations.json
+    )
     if text_generator is not None:
         response = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)
     else:
@@ -299,6 +332,6 @@ def generate_mediator_resolution(
             raise ValueError(f"Mediator finding {number} open_questions must be a list.")
         findings.append(MediatorFinding(**item))
 
-    resolution = MediatorResolution(agent="mediator", findings=findings)
+    resolution = MediatorResolution(agent="mediator", findings=citations.restore(findings))
     validate_mediation(resolution, prosecution, defense, reply, evidence)
     return resolution

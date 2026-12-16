@@ -13,6 +13,7 @@ from dataclasses import asdict
 # the project root, so direct execution can still import the agents package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from agents import config
+from agents.investigation_tools import Investigation
 from agents.defense import create_report as defense
 from agents.prosecution import create_report as prosecution
 from agents.reference_cases import CASE_NAMES, build_reference_context
@@ -62,11 +63,11 @@ def main():
         # Both agents' final reports go into this one file for this case.
         with path.open("x", encoding="utf-8") as stream:
             stream.write(
-                f"Case: {case}\nVersion: {tag}\nProvider: {config.PROVIDER}\nConfigured model: {config.MODEL}\nResponse budget per call: {config.ANTHROPIC_MAX_TOKENS}\nWorkflow: draft + one revision per role\nCode commit: {commit}\nStarted (UTC): {datetime.now(timezone.utc).isoformat()}\n\n"
+                f"Case: {case}\nVersion: {tag}\nProvider: {config.PROVIDER}\nConfigured model: {config.MODEL}\nResponse budget per call: {config.ANTHROPIC_MAX_TOKENS}\nWorkflow: independent investigation + draft + one revision per role\nCode commit: {commit}\nStarted (UTC): {datetime.now(timezone.utc).isoformat()}\n\n"
             )
             # A commit alone cannot identify local edits. Save file fingerprints
             # and the exact evidence packet so the review can be checked later.
-            for source in ("agents/prompts.py", "agents/llm.py", "agents/case_context.py",
+            for source in ("agents/prompts.py", "agents/llm.py", "agents/case_context.py", "agents/investigation_tools.py",
                            f"agents/reference_cases/{case}.json"):
                 digest = hashlib.sha256((project_root / source).read_bytes()).hexdigest()
                 stream.write(f"SHA256 {source}: {digest}\n")
@@ -77,7 +78,12 @@ def main():
             for role, create in [("PROSECUTION", prosecution), ("DEFENSE", defense)]:
                 print("Running", tag, case, role, flush=True)
                 try:
-                    report = create(context)
+                    investigation = Investigation(context)
+                    report = create(context, investigation=investigation)
+                    stream.write(f"{role} TOOL LOOKUPS AND SEEN EVIDENCE\n")
+                    stream.write(json.dumps({"calls": investigation.calls,
+                                             "facts": [asdict(e) for e in investigation.seen]},
+                                            indent=2) + "\n")
                 # Keep failed runs visible in the results instead of hiding them.
                 # Continue to the other report, but never label the failure as a pass.
                 except Exception as error:

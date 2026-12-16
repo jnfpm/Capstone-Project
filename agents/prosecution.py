@@ -2,11 +2,15 @@
 
 from agents.case_context import CaseContext
 from agents.contracts import AgentReport
+from agents.investigation_tools import Investigation
 from agents.llm import TextGenerator, generate_report
 
 
 def create_report(
-    context: CaseContext, *, text_generator: TextGenerator | None = None
+    context: CaseContext,
+    *,
+    text_generator: TextGenerator | None = None,
+    investigation: Investigation | None = None,
 ) -> AgentReport:
     """Identify evidence-supported reasons to investigate a flagged alert."""
     evidence = list(context.evidence)
@@ -18,16 +22,15 @@ def create_report(
         (
             item
             for item in evidence
-            if item.source == "model_output"
-            and item.description.startswith("Model output alert: ")
+            if item.source == "model_output" and item.description.startswith("Model output alert: ")
         ),
         None,
     )
     if alert_item is None or not alert_item.description.lower().endswith(": true"):
         raise ValueError("prosecution review requires an alert flagged by the model.")
 
-    # The role selects the prompt, not a separate model. A supplied generator
-    # allows offline tests; otherwise the configured provider is called.
-    return generate_report(
-        "prosecution", evidence, text_generator=text_generator
-    )
+    # Scripted report tests already supply a complete packet and must stay offline.
+    evidence = context.evidence
+    if text_generator is None:
+        evidence = (investigation or Investigation(context)).gather("prosecution")
+    return generate_report("prosecution", evidence, text_generator=text_generator)

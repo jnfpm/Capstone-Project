@@ -220,7 +220,7 @@ class GenerateReportTests(unittest.TestCase):
                             "findings": [
                                 {
                                     "claim": "The evidence describes a cross-border transfer.",
-                                    "evidence_ids": ["transaction-1"],
+                                    "evidence_ids": ["E1"],
                                 }
                             ],
                         }
@@ -240,10 +240,20 @@ class GenerateReportTests(unittest.TestCase):
         # Local validation remains necessary even when the API constrains shape.
         self.assertEqual(client.messages.create.call_count, 2)
         for call in client.messages.create.call_args_list:
+            prompt = call.kwargs["messages"][0]["content"]
+            self.assertIn('"id": "E1"', prompt)
             schema = call.kwargs["output_config"]["format"]["schema"]
             findings = schema["properties"]["findings"]
             self.assertEqual(findings["minItems"], 1)
             self.assertEqual(findings["items"]["properties"]["evidence_ids"]["minItems"], 1)
+
+    def test_unknown_short_label_stops_before_revision(self):
+        # Only E1 exists. A made-up label must never become a valid citation.
+        draft = {"agent": "defense", "findings": [{"claim": "Check", "evidence_ids": ["E2"]}]}
+        with patch("agents.llm._generate_text", return_value=json.dumps(draft)) as generate:
+            with self.assertRaisesRegex(ValueError, "unknown evidence"):
+                generate_report("defense", self.evidence)
+        generate.assert_called_once()
 
 
 if __name__ == "__main__":

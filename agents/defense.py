@@ -2,6 +2,7 @@
 
 from agents.case_context import CaseContext
 from agents.contracts import AgentReport, DefenseReply
+from agents.investigation_tools import Investigation
 from agents.llm import TextGenerator, generate_report, generate_defense_reply
 
 
@@ -16,8 +17,7 @@ def _require_flagged_alert(context: CaseContext) -> None:
         (
             item
             for item in evidence
-            if item.source == "model_output"
-            and item.description.startswith("Model output alert: ")
+            if item.source == "model_output" and item.description.startswith("Model output alert: ")
         ),
         None,
     )
@@ -26,14 +26,18 @@ def _require_flagged_alert(context: CaseContext) -> None:
 
 
 def create_report(
-    context: CaseContext, *, text_generator: TextGenerator | None = None
+    context: CaseContext,
+    *,
+    text_generator: TextGenerator | None = None,
+    investigation: Investigation | None = None,
 ) -> AgentReport:
     """Assess uncertainty and alternative interpretations of a flagged alert."""
     _require_flagged_alert(context)
-    # Only case evidence is supplied here, not prosecution's report. This is an
-    # independent review, not a rebuttal. The role selects the defense prompt.
-    # A supplied text_generator replaces the provider call for offline tests.
-    return generate_report("defense", list(context.evidence), text_generator=text_generator)
+    # Scripted report tests already supply a complete packet and must stay offline.
+    evidence = context.evidence
+    if text_generator is None:
+        evidence = (investigation or Investigation(context)).gather("defense")
+    return generate_report("defense", evidence, text_generator=text_generator)
 
 
 def create_reply(
