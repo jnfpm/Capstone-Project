@@ -1,0 +1,190 @@
+"""Exercise the real investigation loop without sending requests to a provider."""
+
+import json
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pandas as pd
+from anthropic.types import TextBlock, ToolUseBlock
+
+from agents import config
+from agents.case_data import OUTPUT_COLUMNS, load_older_history
+from agents.chat_agent import execute_tool
+from agents.contracts import Evidence
+from agents.investigation_tools import Investigation, combined_context
+from agents.orchestrator import run_mediated_debate
+from agents.prosecution import create_report
+from agents.reference_cases import CASE_NAMES, build_reference_context
+
+
+class InvestigationTests(unittest.TestCase):
+    def setUp(self):
+        self.case = build_reference_context(CASE_NAMES[0])
+        self.extra = Evidence("older-1", "transaction", "older transfer", "Amount Paid: 27")
+
+    def test_only_allowed_records_are_visible(self):
+        for name in CASE_NAMES:
+            case = build_reference_context(name)
+            review = Investigation(case)
+            tools = review.tools()
+            self.assertFalse(any(e.source == "transaction" for e in review.seen))
+            for tool in ("review_alert", "record_analyst_decision", "get_extended_history"):
+                self.assertIn("error", execute_tool(tool, {}, tools))
+            for tool in (
+                "get_alert_details",
+                "get_model_explanation",
+                "get_transaction_history",
+                "get_regulations",
+            ):
+                self.assertIn("evidence", execute_tool(tool, {}, tools))
+            self.assertEqual(set(review.seen), set(case.evidence))
+
+    def test_no_arbitrary_query_parameters_or_unbounded_calls(self):
+        tools = Investigation(self.case).tools()
+        for name, args in [
+            ("get_extended_history", {"account": "third-party"}),
+            ("search_regulations", {"query": "risk", "case_date": "2029-01-01"}),
+        ]:
+            self.assertIn("error", execute_tool(name, args, tools))
+        for _ in range(6):
+            self.assertIn("evidence", execute_tool("get_alert_details", {}, tools))
+        self.assertIn("limit", execute_tool("get_regulations", {}, tools)["error"])
+
+    def test_legal_search_is_dated_and_deduplicated(self):
+        review = Investigation(self.case)
+        result = execute_tool(
+            "search_regulations", {"query": "report suspicion FIU"}, review.tools()
+        )
+        self.assertTrue(result["evidence"])
+        for item in result["evidence"]:
+            self.assertEqual(item["source"], "regulation")
+            self.assertNotIn("2024/1624", item["reference"])
+        shared = combined_context(self.case, review, review)
+        self.assertEqual(len(shared.evidence), len({e.id for e in shared.evidence}))
+
+    def test_unseen_original_id_is_rejected(self):
+        hidden = next(e.id for e in self.case.evidence if e.source == "transaction")
+        draft = {"agent": "prosecution", "findings": [{"claim": "Claim", "evidence_ids": [hidden]}]}
+        with (
+            patch("agents.investigation_tools.run_tool_loop"),
+            patch("agents.llm._generate_text", return_value=json.dumps(draft)),
+        ):
+            with self.assertRaisesRegex(ValueError, "unknown evidence"):
+                create_report(self.case)
+
+    def test_new_evidence_is_private_until_the_reply_and_mediation(self):
+        case = replace(self.case, older_history=lambda: (self.extra,))
+        initial_id = case.evidence[0].id
+
+        def request(name):
+            block = ToolUseBlock(type="tool_use", id=name, name=name, input={})
+            return SimpleNamespace(content=[block], stop_reason="tool_use")
+
+        done = SimpleNamespace(
+            content=[TextBlock(type="text", text="Done")], stop_reason="end_turn"
+        )
+        # Prosecution expands history. Defense independently asks only for the score.
+        choices = [
+            request("get_transaction_history"),
+            request("get_extended_history"),
+            done,
+            request("get_model_explanation"),
+            done,
+        ]
+        prompts = []
+
+        def write(system, prompt, **kwargs):
+            prompts.append(prompt)
+            ids = [self.extra.id]
+            if len(prompts) <= 4:
+                defense = len(prompts) > 2
+                return json.dumps(
+                    {
+                        "agent": "defense" if defense else "prosecution",
+                        "findings": [
+                            {"claim": "Check", "evidence_ids": [initial_id] if defense else ids}
+                        ],
+                    }
+                )
+            if len(prompts) == 5:
+                return json.dumps(
+                    {
+                        "agent": "defense",
+                        "replies": [
+                            {
+                                "prosecution_finding": 1,
+                                "position": "qualify",
+                                "claim": "Check",
+                                "evidence_ids": ids,
+                            }
+                        ],
+                    }
+                )
+            return json.dumps(
+                {
+                    "agent": "mediator",
+                    "findings": [
+                        {
+                            "prosecution_finding": 1,
+                            "outcome": "supported",
+                            "assessment": "Check",
+                            "evidence_ids": ids,
+                            "open_questions": [],
+                        }
+                    ],
+                }
+            )
+
+        with (
+            patch.object(config, "PROVIDER", "anthropic"),
+            patch.object(config, "API_KEY", "fake"),
+            patch("anthropic.Anthropic") as client,
+            patch("agents.llm._generate_text", side_effect=write),
+        ):
+            client.return_value.messages.create.side_effect = choices
+            result = run_mediated_debate(case)
+        self.assertEqual(
+            [self.extra.id in p for p in prompts], [True, True, False, False, True, True]
+        )
+        self.assertIn(self.extra, result.debate.context.evidence)
+        self.assertNotIn(self.extra, case.evidence)
+
+    def test_older_history_boundaries_and_accounts(self):
+        # The last 48 hours are already handled by the original case loader.
+        when = pd.Timestamp("2022-09-08")
+        rows = []
+        for hours, account in [
+            (169, "a"),
+            (168, "a"),
+            (49, "b"),
+            (48, "a"),
+            (0, "a"),
+            (-1, "a"),
+            (72, "c"),
+        ]:
+            row = dict.fromkeys(OUTPUT_COLUMNS, "unused")
+            row.update(
+                {
+                    "Timestamp": when - pd.Timedelta(hours=hours),
+                    "From Bank": 1,
+                    "Account": account,
+                    "To Bank": 2,
+                    "Account.1": "other",
+                    "Is Laundering": "hidden",
+                    "Attempt ID": "hidden",
+                }
+            )
+            rows.append(row)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "joined.parquet"
+            pd.DataFrame(rows).to_parquet(path)
+            facts = load_older_history(path, "1", "1:a", "1:b", when)
+        dates = [e.description for e in facts if e.description.startswith("Timestamp:")]
+        self.assertEqual(
+            dates, ["Timestamp: 2022-09-05 23:00:00", "Timestamp: 2022-09-01 00:00:00"]
+        )
+        self.assertNotIn("hidden", str(facts))

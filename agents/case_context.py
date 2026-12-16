@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from numbers import Real
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 from agents.contracts import Evidence, EvidenceSource
 
@@ -47,6 +47,9 @@ class CaseContext:
 
     alert_id: str
     evidence: tuple[Evidence, ...]
+    # Only the dataset service can attach a lookup for these two accounts.
+    # A fictional case must never accidentally read the local IBM dataset.
+    older_history: Callable[[], tuple[Evidence, ...]] | None = None
 
 
 def _slug(value: str) -> str:

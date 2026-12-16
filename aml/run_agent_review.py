@@ -118,7 +118,7 @@ def main() -> None:
     choice.add_argument(
         "--row-id",
         type=int,
-        help="review this prepared transaction row (up to six API calls by default)",
+        help="review this prepared transaction row (up to 18 API calls by default)",
     )
     parser.add_argument(
         "--no-mediate",

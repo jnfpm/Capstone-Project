@@ -18,7 +18,7 @@ st.caption("An AI decision-support tool for reviewing AML alerts.")
 
 st.warning(
     "Your messages and any alert evidence used by the assistant are sent to the "
-    "configured AI provider. A full alert review may make up to six additional model calls. "
+    "configured AI provider. A full alert review may make up to 18 additional model calls. "
     "Conversations are recorded in our monitoring tool (Langfuse, EU) for 30 days to "
     "find and fix errors. Do not enter unnecessary personal or confidential information."
 )

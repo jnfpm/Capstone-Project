@@ -2,14 +2,15 @@
 
 import importlib
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Mapping, Sequence
 
 import pandas as pd
 
 from agents.case_context import ALERT_FIELDS, CaseContext, build_case_context
-from agents.case_data import DEFAULT_JOINED_PATH, load_case_data  # Retrieve source-backed case history.
+from agents.case_data import DEFAULT_JOINED_PATH, load_case_data, load_older_history  # Retrieve source-backed case history.
 from agents.contracts import DefenseReply, MediatorResolution
 from agents.llm import TextGenerator
 from agents.orchestrator import DebateResult, review_case, run_mediated_debate
@@ -192,10 +193,15 @@ def build_alert_case(
     alert_row.update(X_day.iloc[target_index].to_dict())
     alert = {field: alert_row[field] for field in ALERT_FIELDS if field in alert_row}
     history_note = "Related transaction history was supplied by the caller."  # Describe caller-provided data.
+    older_history = None
     if related_transactions is None:  # Retrieve history automatically unless the caller supplied it.
         try:  # Keep a missing local source visible while allowing synthetic offline reviews.
             case_data = load_case_data(row_id, alert, joined_path=joined_path)  # Fetch target and recent history.
             related_transactions = case_data.transactions  # Pass retrieved source rows into the case context.
+            older_history = partial(
+                load_older_history, Path(joined_path), str(row_id), alert["acct_from"],
+                alert["acct_to"], timestamp,
+            )
             history_note = case_data.coverage_note  # Preserve the lookup window and truncation status.
         except FileNotFoundError:  # Distinguish unavailable source data from an empty history result.
             related_transactions = ()  # Do not invent transaction history when the source file is absent.
@@ -261,6 +267,7 @@ def build_alert_case(
         ] + [passage.as_evidence() for passage in regulation_result.passages],  # Add the retrieved legal passages.
     )
 
+    context = replace(context, older_history=older_history)
     reasons = model_output.get("reasons")
     if isinstance(reasons, str):
         reason_list = (reasons,)
@@ -307,6 +314,7 @@ def review_alert(
         debate = DebateResult(
             prosecution=mediated.debate.prosecution,
             defense=mediated.debate.defense,
+            context=mediated.debate.context,
         )
         defense_reply = mediated.debate.defense_reply
         mediation = mediated.mediation

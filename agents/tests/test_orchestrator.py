@@ -4,7 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 # Add the repository root when this file is run directly.
 if __package__ in (None, ""):
@@ -117,7 +117,7 @@ class ReviewCaseTests(unittest.TestCase):
                 review_case(self.context)
 
             self.assertIs(caught.exception, failure)
-            prosecution.assert_called_once_with(self.context, text_generator=None)
+            prosecution.assert_called_once_with(self.context, text_generator=None, investigation=ANY)
             defense.assert_not_called()
 
     def test_defense_failure_does_not_return_a_partial_review(self):
@@ -135,8 +135,8 @@ class ReviewCaseTests(unittest.TestCase):
                 review_case(self.context)
 
             self.assertIs(caught.exception, failure)
-            prosecution.assert_called_once_with(self.context, text_generator=None)
-            defense.assert_called_once_with(self.context, text_generator=None)
+            prosecution.assert_called_once_with(self.context, text_generator=None, investigation=ANY)
+            defense.assert_called_once_with(self.context, text_generator=None, investigation=ANY)
 
     def test_final_validation_rejects_an_unknown_citation_from_either_role(self):
         # Pretend a role returns a report with an invented reference. Normally
@@ -181,14 +181,14 @@ class ReviewCaseTests(unittest.TestCase):
             ],
         )
 
-        def create_prosecution(context, *, text_generator=None):
+        def create_prosecution(context, *, text_generator=None, investigation=None):
             # Record prosecution finishing before the defense starts.
             calls.append("prosecution")
             self.assertIs(context, self.context)
             self.assertIsNone(text_generator)
             return self.prosecution_report
 
-        def create_defense(context, *, text_generator=None):
+        def create_defense(context, *, text_generator=None, investigation=None):
             # The initial defense receives only the original case context.
             calls.append("defense")
             self.assertIs(context, self.context)

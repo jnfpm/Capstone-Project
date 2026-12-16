@@ -126,6 +126,13 @@ def _run_chat_turn(
             "Use this ID when a review tool call is appropriate."
         )
 
+    return run_tool_loop(messages, tools, system_prompt)
+
+
+def run_tool_loop(messages, tools, system_prompt: str) -> ChatResult:
+    """Let the provider choose tools, using only the list supplied by the caller."""
+    if not config.API_KEY:
+        raise ChatAgentError(f"{config.KEY_NAME} is empty. Add it to the project .env file.")
     if config.PROVIDER == "google":
         return _run_google_turn(messages, tools, system_prompt)
     if config.PROVIDER == "anthropic":

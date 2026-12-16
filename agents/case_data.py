@@ -144,15 +144,6 @@ def load_case_data(  # Retrieve the target transaction and recent account/counte
         'AND "Account" = ? AND CAST("To Bank" AS VARCHAR) = ? '  # Match sender and receiver accounts.
         'AND "Account.1" = ? AND "Payment Format" = ?'  # Finish the target transaction key.
     )  # Finish the source lookup query.
-    history_query = (  # Fetch recent rows involving either alert account.
-        f"SELECT {source_sql} FROM read_parquet('{parquet}') "  # Read only the approved source columns.
-        'WHERE "Timestamp" >= ? AND "Timestamp" < ? '  # Enforce the 48-hour lookback and alert cutoff.
-        "AND ((CAST(\"From Bank\" AS VARCHAR) || ':' || \"Account\") IN (?, ?) "  # Match sender accounts.
-        "OR (CAST(\"To Bank\" AS VARCHAR) || ':' || \"Account.1\") IN (?, ?)) "  # Match receiver accounts.
-        'ORDER BY "Timestamp" DESC, "From Bank", "Account", "To Bank", "Account.1", '  # Sort ties deterministically.
-        '"Amount Paid", "Amount Received", "Payment Format", "Payment Currency", '  # Continue stable ordering.
-        '"Receiving Currency" LIMIT ?'  # Bound the result after stable sorting.
-    )  # Finish the history lookup query.
     with duckdb.connect(database=":memory:") as connection:  # Use a temporary query connection.
         candidates = connection.execute(  # Query candidate rows for the selected alert.
             target_query,  # Use the explicit target lookup query.
@@ -160,20 +151,10 @@ def load_case_data(  # Retrieve the target transaction and recent account/counte
         ).fetchdf()  # Retrieve candidates as a DataFrame.
         fx_rates = _fx_rates(Path(fx_path))  # Load rates for resolving candidate collisions.
         target = _select_target(candidates, alert, fx_rates)  # Require one exact source transaction.
-        history = connection.execute(  # Query recent account history before the alert timestamp.
-            history_query,  # Use the bounded history lookup query.
-            [  # Bind the time window and both alert account IDs.
-                (timestamp - HISTORY_WINDOW).to_pydatetime(),  # Set the inclusive lookback start.
-                timestamp.to_pydatetime(),  # Set the exclusive alert-time cutoff.
-                acct_from,  # Match sender-side history for the alert's sender.
-                acct_to,  # Match sender-side history for the alert's receiver.
-                acct_from,  # Match receiver-side history for the alert's sender.
-                acct_to,  # Match receiver-side history for the alert's receiver.
-                max_history_rows + 1,  # Fetch one extra row to detect truncation.
-            ],  # Finish the bound history parameters.
-        ).fetchdf()  # Retrieve recent history as a DataFrame.
-    truncated = len(history) > max_history_rows  # Detect whether the retrieval limit clipped history.
-    history = history.iloc[:max_history_rows]  # Keep only the newest bounded history rows.
+        history, truncated = _history(
+            connection, joined_path, acct_from, acct_to,
+            timestamp - HISTORY_WINDOW, timestamp, max_history_rows,
+        )
     records = [_prepare_record(target.to_dict())]  # Put the selected alert transaction first.
     records.extend(  # Append prior transfers after the selected alert transaction.
         _prepare_record(row)  # Convert each source row to the safe evidence shape.
@@ -186,3 +167,46 @@ def load_case_data(  # Retrieve the target transaction and recent account/counte
         f"history truncated: {'yes' if truncated else 'no'}."  # State whether the row cap applied.
     )  # Finish the retrieval coverage note.
     return CaseDataResult(transactions=tuple(records), coverage_note=coverage)  # Return facts and coverage.
+
+
+def _history(connection, path, sender, receiver, start, end, limit):
+    """Both lookups use the same safe columns and exclude the upper boundary."""
+    source_sql = ", ".join(SOURCE_COLUMNS)
+    parquet = _sql_path(path)
+    history_query = (  # Fetch recent rows involving either alert account.
+        f"SELECT {source_sql} FROM read_parquet('{parquet}') "  # Read only the approved source columns.
+        'WHERE "Timestamp" >= ? AND "Timestamp" < ? '  # Enforce the requested half-open time window.
+        "AND ((CAST(\"From Bank\" AS VARCHAR) || ':' || \"Account\") IN (?, ?) "  # Match sender accounts.
+        "OR (CAST(\"To Bank\" AS VARCHAR) || ':' || \"Account.1\") IN (?, ?)) "  # Match receiver accounts.
+        'ORDER BY "Timestamp" DESC, "From Bank", "Account", "To Bank", "Account.1", '  # Sort ties deterministically.
+        '"Amount Paid", "Amount Received", "Payment Format", "Payment Currency", '  # Continue stable ordering.
+        '"Receiving Currency" LIMIT ?'  # Bound the result after stable sorting.
+    )  # Finish the history lookup query.
+    rows = connection.execute(
+        history_query,
+        [start.to_pydatetime(), end.to_pydatetime(), sender, receiver, sender, receiver, limit + 1],
+    ).fetchdf()
+    return rows.iloc[:limit], len(rows) > limit
+
+
+def load_older_history(path, alert_id, sender, receiver, timestamp):
+    """Return only the extra five days. The agent cannot change accounts or dates."""
+    from agents.case_context import build_case_context
+
+    start = timestamp - pd.Timedelta(days=7)
+    end = timestamp - HISTORY_WINDOW
+    with duckdb.connect(database=":memory:") as connection:
+        rows, truncated = _history(connection, path, sender, receiver, start, end, MAX_HISTORY_ROWS)
+    # A short dataset may not cover the whole window. Never imply complete coverage.
+    note = {
+        "id": f"history-{alert_id}-older-coverage",
+        "source": "case_record",
+        "reference": f"Older history lookup for alert {alert_id}",
+        "description": (
+            f"Available records from {start} inclusive to {end} exclusive for either alert "
+            f"account: {len(rows)} returned. Limit reached with omitted rows: {truncated}. "
+            "Source coverage may be incomplete."
+        ),
+    }
+    records = [_prepare_record(row) for row in rows.to_dict(orient="records")]
+    return build_case_context(alert_id, {}, records, {}, [note]).evidence

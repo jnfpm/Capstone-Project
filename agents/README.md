@@ -1,13 +1,27 @@
-# Independent agent reviews
+# Prosecution and defense investigations
 
-## Optional single-round debate (implemented, not executed)
+Each reviewer starts with the alert fields and selection flag. The model chooses
+which [read-only tools](../docs/TOOLS.md#investigation-tools) to call and when
+to stop. Each reviewer has its own conversation, lookup cache and evidence list.
+Tool results come from the case, the local legal corpus or the two original
+accounts. A reviewer can only cite facts actually supplied to that reviewer.
 
-`orchestrator.run_debate(context)` first creates both independent reports,
-then requests one defense reply to numbered prosecution findings. It returns
-`prosecution`, `defense` and `defense_reply` separately. The successful path
-uses five application-level model calls: two per initial report and one reply.
-`review_case`, the prepared-data service and the existing experiment runner
-still use independent reviews only. They do not silently start a debate.
+The existing draft and revision calls use the selected facts. After both reports,
+the original evidence and any newly retrieved facts are combined by ID.
+The defense reply and mediator receive that combined case. Access it through
+`review_case(...).context`, `run_mediated_debate(...).debate.context` or
+`review_alert(...).debate.context`. IDs prove traceability, not factual support.
+
+The service runs a mediated debate by default. Use `mediate=False` for two
+independent investigations only. A successful live investigation uses up to
+six model calls per role before drafting, including the closing response.
+Two drafts and two edits bring the maximum to 16, then one reply and one
+mediation bring it to 18. Chat calls and SDK retries are separate.
+
+Offline scripts that inject a two-argument `text_generator` keep the original
+fixed-packet workflow and do not call investigation providers. To test the
+actual loop offline, see `tests/test_investigation.py`, which simulates provider
+responses and exercises the real tool dispatcher.
 
 ## Optional mediated debate
 
@@ -42,20 +56,20 @@ A check of the format is not a check of whether the conclusion is true.
 The two agents work separately; neither reads the other report.
 
 The model creates alerts; prosecution and defense review the supplied evidence.
-The [fictional reference cases](reference_cases/README.md) let us develop this
+The [fictional reference cases](reference_cases/) let us develop this
 flow while preprocessing changes. They do not prove production readiness.
 
 ## Current flow
 
 1. `case_context.py` turns the supplied alert, related transactions and model
    output into individually identified evidence facts.
-2. `orchestrator.py` gives both reviewers the same context. Neither sees the
+2. `orchestrator.py` starts each investigation from the same alert. Neither sees the
    other reviewer's report.
 3. For each role, `llm.py` requests a draft and validates its shape and IDs.
 4. The same model edits that draft once against the same evidence, using a
    separate editing instruction. The revision is validated and returned.
 
-That is two model calls per report, four per complete case, when successful.
+These four writing calls follow the evidence gathering described above.
 This is editing within each independent review, not debate between agents.
 There is no application-level retry or fallback to an unreviewed draft when
 validation fails. Provider SDK transport retries are separate behavior.
@@ -100,7 +114,7 @@ construction, revision validation and incomplete responses. They use simulated
 text generation; passing them does not establish real-model report quality.
 
 For a live synthetic review with independent prosecution and defense reports
-(four provider calls):
+(up to 16 provider calls):
 
 ```python
 from agents.orchestrator import review_case
@@ -112,7 +126,7 @@ print(result.defense)
 ```
 
 The prepared-data service includes the defense reply and mediator assessment by
-default (up to six provider calls). Use `mediate=False` to request only the two
+default (up to 18 provider calls). Use `mediate=False` to request only the two
 independent reports:
 
 ```python
@@ -233,8 +247,7 @@ calling a model API.
 
 ### New debate tests
 
-`agents/tests/test_orchestrator.py` now contains four tests for
-`run_debate()`:
+Examples of offline `run_debate()` tests in `agents/tests/test_orchestrator.py`:
 
 1. `test_run_debate_keeps_initial_reports_independent_and_replies_after_both`
    replaces model calls with helpers named `create_prosecution`,
@@ -282,12 +295,10 @@ Next: obtain the six parquet files, align library versions, verify one complete
 eligible day's scores against the notebook, and connect account history with
 a cutoff at the alert timestamp. Only then evaluate a real case with both agents.
 
-## Evaluation records
+## Historical evaluation records (fixed evidence workflow)
 
-Local plain-text outputs under `output/output/` preserve each experimental version.
-Each output contains both roles. The three final confirmation outputs and the
-consolidated report are in that folder; the 36 older outputs are in its
-`archive_experiences/` subfolder. These are local artifacts, not repository fixtures.
+These results describe the earlier fixed-evidence workflow. They do not
+measure the performance of the agents that now select their own tools.
 
 Prompt-only revisions were insufficient. A bounded editing pass, Anthropic JSON
 schema and larger response cap addressed separate writing/format problems, but
@@ -296,15 +307,11 @@ had remaining omissions. With identical final prompts, two consecutive Opus sets
 (six reports each) met the development criteria in qualitative assistant review.
 All 22 offline tests passed. The final reports contain 10 and 11 findings across
 six reports, versus 33 in the original baseline; counts alone are not quality.
-See local `output/output/final_iteration_report.txt` for failures, evidence and
-limits. It explains each experiment in plain English. Final outputs
-are `output{1st,2nd,3rd}case_v10_opus.txt` and the corresponding `_check.txt` files.
-These artifacts remain local. Runtime code for both sets is commit `dd0fbbd`.
-The local .env explicitly selects Opus; credentials and .env are not committed.
+Runtime code for both sets is commit `dd0fbbd`.
 
-The paid runner still uses only the original three development cases. Case 04 is
-now available for offline context checks, but has not been run live. A repeat on
-the original cases is a consistency check, not an independent evaluation set.
+The paid runner defaults to cases 01–03. Select case 04 explicitly with
+`--cases 04_documented_payment`. Case 05 is an offline rejection test.
+A repeat on the original cases is a consistency check, not an independent evaluation set.
 Before broader use, add unseen cases and human assessment, including the larger
 evaluation required by the handbook. Expected answers stay in fixture evaluation
 fields, outside the model prompts.
@@ -323,10 +330,10 @@ fields, outside the model prompts.
 
 ## Running a new experiment
 
-`agents/reference_cases/run_agent_iteration.py` runs the same three fictional cases and saves
+`agents/reference_cases/run_agent_iteration.py` runs the selected fictional cases and saves
 one TXT per case, with both role reports in each file. It does not train a model,
 change prompts, grade prose automatically, or generate new cases. Errors are
-recorded as NOT GRADED. Each successful run currently makes 12 model calls.
+recorded as NOT GRADED. Allow up to 16 model calls per case, or 48 for the default three cases.
 
 Read instructions without calling the API:
 

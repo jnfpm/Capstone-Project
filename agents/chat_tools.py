@@ -123,6 +123,19 @@ def _get_alert_details(arguments: dict[str, object]) -> dict[str, object]:
     }
 
 
+def _cited_evidence(result):
+    context = result.debate.context
+    if context is None:
+        return []
+    findings = [*result.debate.prosecution.findings, *result.debate.defense.findings]
+    if result.defense_reply:
+        findings.extend(result.defense_reply.replies)
+    if result.mediation:
+        findings.extend(result.mediation.findings)
+    ids = {key for finding in findings for key in finding.evidence_ids}
+    return [asdict(item) for item in context.evidence if item.id in ids]
+
+
 def _review_alert(arguments: dict[str, object]) -> dict[str, object]:
     row_id = _row_id(arguments)
     result = _REVIEW_CACHE.get(row_id)
@@ -147,6 +160,8 @@ def _review_alert(arguments: dict[str, object]) -> dict[str, object]:
     return {
         "alert_id": result.alert_id,
         "from_cache": from_cache,
+        # Keep new citations readable even when the review comes from cache.
+        "cited_evidence": _cited_evidence(result),
         "score": result.score,
         "model_reasons": list(result.reasons),
         "prosecution": [
@@ -303,7 +318,7 @@ CHAT_TOOLS = (
         name="review_alert",
         description=(
             "Run the full prosecution, defense, reply, and mediator review for one alert row_id. "
-            "The first review of an alert can make up to six additional model calls; later "
+            "The first review of an alert can make up to 18 additional model calls; later "
             "calls for the same alert return the saved review (from_cache=true) at no cost."
         ),
         parameters={
