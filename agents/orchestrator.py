@@ -85,7 +85,7 @@ def run_debate(
     # There is no loop, judge or second rebuttal. If any stage fails, its error
     # reaches the caller; an incomplete debate is not returned as a success.
     return SingleRoundDebateResult(initial.prosecution, initial.defense, reply, context)
-o 
+
 
 @dataclass(frozen=True)
 class MediatedDebateResult:

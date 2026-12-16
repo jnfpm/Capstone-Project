@@ -103,6 +103,13 @@ parsing. The 8192-token cap is a maximum per call, not a target length or a
 completion guarantee. Editing adds calls and may increase cost and latency;
 this experiment does not measure costs. Google was not live-evaluated here.
 
+When writing reports, the model cites short labels such as `E1` instead of
+repeating long evidence IDs. Each label belongs to one evidence packet.
+Python restores the original IDs before returning a report and rejects
+unknown labels. The defense reply and mediator use a shared packet, so
+their prompts relabel earlier citations to match that packet. The underlying
+facts and the IDs shown to the analyst stay unchanged.
+
 From the repository root, run offline tests without API credentials:
 
 ```powershell

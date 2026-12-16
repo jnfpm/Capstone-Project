@@ -78,7 +78,7 @@ class InvestigationTests(unittest.TestCase):
 
     def test_new_evidence_is_private_until_the_reply_and_mediation(self):
         case = replace(self.case, older_history=lambda: (self.extra,))
-        initial_id = case.evidence[0].id
+        initial = case.evidence[0]
 
         def request(name):
             block = ToolUseBlock(type="tool_use", id=name, name=name, input={})
@@ -98,15 +98,18 @@ class InvestigationTests(unittest.TestCase):
         prompts = []
 
         def write(system, prompt, **kwargs):
-            prompts.append(prompt)
-            ids = [self.extra.id]
+            # Use only the labels visible in this call, just like the model.
+            packet = json.loads(prompt.rsplit("\n", 1)[1])
+            labels = {item["description"]: item["id"] for item in packet}
+            prompts.append(self.extra.description in labels)
+            defense = len(prompts) in (3, 4)
+            ids = [labels[initial.description if defense else self.extra.description]]
             if len(prompts) <= 4:
-                defense = len(prompts) > 2
                 return json.dumps(
                     {
                         "agent": "defense" if defense else "prosecution",
                         "findings": [
-                            {"claim": "Check", "evidence_ids": [initial_id] if defense else ids}
+                            {"claim": "Check", "evidence_ids": ids}
                         ],
                     }
                 )
@@ -147,9 +150,11 @@ class InvestigationTests(unittest.TestCase):
         ):
             client.return_value.messages.create.side_effect = choices
             result = run_mediated_debate(case)
-        self.assertEqual(
-            [self.extra.id in p for p in prompts], [True, True, False, False, True, True]
-        )
+        self.assertEqual(prompts, [True, True, False, False, True, True])
+        self.assertEqual(result.debate.prosecution.findings[0].evidence_ids, [self.extra.id])
+        self.assertEqual(result.debate.defense.findings[0].evidence_ids, [initial.id])
+        self.assertEqual(result.debate.defense_reply.replies[0].evidence_ids, [self.extra.id])
+        self.assertEqual(result.mediation.findings[0].evidence_ids, [self.extra.id])
         self.assertIn(self.extra, result.debate.context.evidence)
         self.assertNotIn(self.extra, case.evidence)
 
