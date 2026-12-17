@@ -10,10 +10,11 @@ import pandas as pd
 from agents import chat_tools
 from agents.case_context import CaseContext
 from agents.chat_agent import execute_tool
-from agents.chat_tools import CHAT_TOOLS
+from agents.chat_tools import make_chat_tools
 from agents.contracts import AgentReport, Evidence, Finding
 from agents.orchestrator import DebateResult
 from agents.service import AlertCase, AlertReview
+from agents.store import ParquetStore
 
 
 def _fake_case(row_id=11):
@@ -53,20 +54,22 @@ class _TempDecisionStore(unittest.TestCase):
         chat_tools._REVIEW_CACHE.clear()
         self.temp_dir = tempfile.TemporaryDirectory()
         db_path = Path(self.temp_dir.name) / "decisions.sqlite3"
-        self.db_patch = patch("agents.config.DECISIONS_DB_PATH", db_path)
-        self.db_patch.start()
+        self.store = ParquetStore(files=(), decisions_path=db_path)
+        self.tools = make_chat_tools(self.store)
 
     def tearDown(self):
-        self.db_patch.stop()
         self.temp_dir.cleanup()
 
 
 class SearchRegulationsToolTests(unittest.TestCase):
+    def setUp(self):
+        self.tools = make_chat_tools(ParquetStore(files=()))  # the search reads no store data
+
     def test_returns_passages_from_local_corpus(self):
         result = execute_tool(
             "search_regulations",
             {"query": "suspicious transaction reporting", "case_date": "2022-09-01"},
-            CHAT_TOOLS,
+            self.tools,
         )
 
         self.assertNotIn("error", result)
@@ -86,7 +89,7 @@ class SearchRegulationsToolTests(unittest.TestCase):
         )
         for arguments in bad_arguments:
             with self.subTest(arguments=arguments):
-                result = execute_tool("search_regulations", arguments, CHAT_TOOLS)
+                result = execute_tool("search_regulations", arguments, self.tools)
                 self.assertIn("error", result)
 
 
@@ -96,11 +99,11 @@ class AlertDetailsToolTests(_TempDecisionStore):
             patch("agents.service.build_alert_case", return_value=_fake_case()) as build,
             patch("agents.service.review_alert") as review,
         ):
-            result = execute_tool("get_alert_details", {"row_id": 11}, CHAT_TOOLS)
-            execute_tool("get_alert_details", {"row_id": 11}, CHAT_TOOLS)
+            result = execute_tool("get_alert_details", {"row_id": 11}, self.tools)
+            execute_tool("get_alert_details", {"row_id": 11}, self.tools)
 
         review.assert_not_called()
-        build.assert_called_once_with(11)  # The second call reuses the built case.
+        build.assert_called_once_with(11, store=self.store)  # The second call reuses the built case.
         self.assertEqual(result["score"], 0.9)
         self.assertEqual(result["model_reasons"], ["cross_border=1"])
         self.assertIsNone(result["current_decision"])
@@ -113,8 +116,8 @@ class AlertDetailsToolTests(_TempDecisionStore):
         with patch(
             "agents.service.build_alert_case", side_effect=FileNotFoundError("missing parquet")
         ) as build:
-            first = execute_tool("get_alert_details", {"row_id": 11}, CHAT_TOOLS)
-            execute_tool("get_alert_details", {"row_id": 11}, CHAT_TOOLS)
+            first = execute_tool("get_alert_details", {"row_id": 11}, self.tools)
+            execute_tool("get_alert_details", {"row_id": 11}, self.tools)
 
         self.assertEqual(first, {"error": "missing parquet"})
         self.assertEqual(build.call_count, 2)
@@ -123,10 +126,10 @@ class AlertDetailsToolTests(_TempDecisionStore):
 class ReviewCacheTests(_TempDecisionStore):
     def test_second_review_of_same_alert_reuses_the_first(self):
         with patch("agents.service.review_alert", return_value=_fake_review()) as review:
-            first = execute_tool("review_alert", {"row_id": 11}, CHAT_TOOLS)
-            second = execute_tool("review_alert", {"row_id": 11}, CHAT_TOOLS)
+            first = execute_tool("review_alert", {"row_id": 11}, self.tools)
+            second = execute_tool("review_alert", {"row_id": 11}, self.tools)
 
-        review.assert_called_once_with(11)
+        review.assert_called_once_with(11, store=self.store)
         self.assertFalse(first["from_cache"])
         self.assertTrue(second["from_cache"])
         self.assertEqual(first["prosecution"], second["prosecution"])
@@ -136,8 +139,8 @@ class ReviewCacheTests(_TempDecisionStore):
             "agents.service.review_alert",
             side_effect=[ValueError("not an alert"), _fake_review()],
         ) as review:
-            failed = execute_tool("review_alert", {"row_id": 11}, CHAT_TOOLS)
-            retried = execute_tool("review_alert", {"row_id": 11}, CHAT_TOOLS)
+            failed = execute_tool("review_alert", {"row_id": 11}, self.tools)
+            retried = execute_tool("review_alert", {"row_id": 11}, self.tools)
 
         self.assertEqual(failed, {"error": "not an alert"})
         self.assertFalse(retried["from_cache"])
@@ -149,7 +152,7 @@ class RecordDecisionToolTests(_TempDecisionStore):
         result = execute_tool(
             "record_analyst_decision",
             {"row_id": 11, "decision": "escalate", "note": "Repeated transfers."},
-            CHAT_TOOLS,
+            self.tools,
         )
 
         self.assertEqual(result["status"], "recorded")
@@ -157,10 +160,10 @@ class RecordDecisionToolTests(_TempDecisionStore):
         self.assertIsNone(result["previous_decision"])
 
     def test_changing_a_decision_requires_confirmation(self):
-        execute_tool("record_analyst_decision", {"row_id": 11, "decision": "escalate"}, CHAT_TOOLS)
+        execute_tool("record_analyst_decision", {"row_id": 11, "decision": "escalate"}, self.tools)
 
         unconfirmed = execute_tool(
-            "record_analyst_decision", {"row_id": 11, "decision": "dismiss"}, CHAT_TOOLS
+            "record_analyst_decision", {"row_id": 11, "decision": "dismiss"}, self.tools
         )
         self.assertEqual(unconfirmed["status"], "confirmation_required")
         self.assertEqual(unconfirmed["current_decision"]["decision"], "escalate")
@@ -168,13 +171,13 @@ class RecordDecisionToolTests(_TempDecisionStore):
         confirmed = execute_tool(
             "record_analyst_decision",
             {"row_id": 11, "decision": "dismiss", "confirm_change": True},
-            CHAT_TOOLS,
+            self.tools,
         )
         self.assertEqual(confirmed["status"], "recorded")
         self.assertEqual(confirmed["previous_decision"]["decision"], "escalate")
 
         with patch("agents.service.build_alert_case", return_value=_fake_case()):
-            details = execute_tool("get_alert_details", {"row_id": 11}, CHAT_TOOLS)
+            details = execute_tool("get_alert_details", {"row_id": 11}, self.tools)
         self.assertEqual(details["current_decision"]["decision"], "dismiss")
 
     def test_invalid_arguments_return_error_results(self):
@@ -186,7 +189,7 @@ class RecordDecisionToolTests(_TempDecisionStore):
         )
         for arguments in bad_arguments:
             with self.subTest(arguments=arguments):
-                result = execute_tool("record_analyst_decision", arguments, CHAT_TOOLS)
+                result = execute_tool("record_analyst_decision", arguments, self.tools)
                 self.assertIn("error", result)
 
 

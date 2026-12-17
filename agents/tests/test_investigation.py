@@ -19,6 +19,7 @@ from agents.investigation_tools import Investigation, combined_context
 from agents.orchestrator import run_mediated_debate
 from agents.prosecution import create_report
 from agents.reference_cases import CASE_NAMES, build_reference_context
+from agents.store import ParquetStore
 
 
 class InvestigationTests(unittest.TestCase):
@@ -187,7 +188,7 @@ class InvestigationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "joined.parquet"
             pd.DataFrame(rows).to_parquet(path)
-            facts = load_older_history(path, "1", "1:a", "1:b", when)
+            facts = load_older_history(ParquetStore(files=[path]), "1", "1:a", "1:b", when)
         dates = [e.description for e in facts if e.description.startswith("Timestamp:")]
         self.assertEqual(
             dates, ["Timestamp: 2022-09-05 23:00:00", "Timestamp: 2022-09-01 00:00:00"]

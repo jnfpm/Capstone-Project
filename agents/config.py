@@ -53,6 +53,10 @@ DECISIONS_DB_PATH = Path(
     os.getenv("DECISIONS_DB_PATH", str(ROOT / "data" / "analyst_decisions.sqlite3"))
 )
 
+# Set: transactions and analyst decisions live in MongoDB Atlas (see agents/store.py).
+# Empty: the local files under aml/data and DECISIONS_DB_PATH. Never print its value.
+MONGODB_URI = os.getenv("MONGODB_URI", "")
+
 # Tracing policy (see docs/TRACING.md). Langfuse reads its own keys from .env:
 # LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_BASE_URL.
 # Prompts and responses are recorded because the data is the synthetic IBM AML

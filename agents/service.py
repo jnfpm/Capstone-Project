@@ -10,16 +10,19 @@ from typing import Mapping, Sequence
 import pandas as pd
 
 from agents.case_context import ALERT_FIELDS, CaseContext, build_case_context
-from agents.case_data import DEFAULT_JOINED_PATH, load_case_data, load_older_history  # Retrieve source-backed case history.
+from agents.case_data import load_case_data, load_older_history  # Retrieve source-backed case history.
 from agents.contracts import DefenseReply, MediatorResolution
 from agents.llm import TextGenerator
 from agents.orchestrator import DebateResult, review_case, run_mediated_debate
 from agents.regulation_retriever import retrieve_regulations  # Retrieve local official AML passages.
+from agents.store import Store
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # The current preprocessing pipeline lives in aml; alerts_model is the old version.
 AML_ROOT = PROJECT_ROOT / "aml"
-DEFAULT_FEATURES_DIR = AML_ROOT / "data" / "processed" / "preprocessed"
+# Committed copies of the pipeline's meta and feature files, without labels: the deployed app
+# has no data/ folder. scripts/export_serving_files.py writes them.
+DEFAULT_FEATURES_DIR = AML_ROOT / "serving"
 DEFAULT_MODEL_PATH = AML_ROOT / "models" / "txn_scorer.joblib"
 SPLITS = ("train", "val", "test")
 
@@ -144,10 +147,10 @@ class AlertCase:
 def build_alert_case(
     row_id: int,
     *,
+    store: Store,  # Where the source transactions are kept; see agents/store.py.
     features_dir: Path = DEFAULT_FEATURES_DIR,
     model_path: Path = DEFAULT_MODEL_PATH,
     related_transactions: Sequence[Mapping[str, object]] | None = None,  # None enables automatic source retrieval.
-    joined_path: Path = DEFAULT_JOINED_PATH,  # Allow a caller to select the joined source dataset.
 ) -> AlertCase:
     """Score one prepared transaction and assemble its evidence, without model calls.
 
@@ -196,19 +199,19 @@ def build_alert_case(
     older_history = None
     if related_transactions is None:  # Retrieve history automatically unless the caller supplied it.
         try:  # Keep a missing local source visible while allowing synthetic offline reviews.
-            case_data = load_case_data(row_id, alert, joined_path=joined_path)  # Fetch target and recent history.
+            case_data = load_case_data(row_id, alert, store)  # Fetch target and recent history.
             related_transactions = case_data.transactions  # Pass retrieved source rows into the case context.
             older_history = partial(
-                load_older_history, Path(joined_path), str(row_id), alert["acct_from"],
+                load_older_history, store, str(row_id), alert["acct_from"],
                 alert["acct_to"], timestamp,
             )
             history_note = case_data.coverage_note  # Preserve the lookup window and truncation status.
-        except FileNotFoundError:  # Distinguish unavailable source data from an empty history result.
+        except FileNotFoundError as error:  # Distinguish unavailable source data from an empty history result.
             related_transactions = ()  # Do not invent transaction history when the source file is absent.
             history_note = (  # State why the agents have no source history.
-                "Related transaction history was not retrieved because the source file is missing: "  # Explain the lookup failure.
-                f"{joined_path}."  # Identify the required source path.
-            )  # Finish the missing-history note.
+                "Related transaction history was not retrieved because the source data is missing: "
+                f"{error}"
+            )
     # Search topics connected to the actual alert fields. The retriever expands
     # these plain-language terms into AML topic aliases and ranks local passages.
     explanation = model_output.get("reasons", "")
@@ -288,10 +291,10 @@ def build_alert_case(
 def review_alert(
     row_id: int,
     *,
+    store: Store,  # Where the source transactions are kept; see agents/store.py.
     features_dir: Path = DEFAULT_FEATURES_DIR,
     model_path: Path = DEFAULT_MODEL_PATH,
     related_transactions: Sequence[Mapping[str, object]] | None = None,  # None enables automatic source retrieval.
-    joined_path: Path = DEFAULT_JOINED_PATH,  # Allow a caller to select the joined source dataset.
     text_generator: TextGenerator | None = None,
     mediate: bool = True,
 ) -> AlertReview:
@@ -303,10 +306,10 @@ def review_alert(
     """
     case = build_alert_case(
         row_id,
+        store=store,
         features_dir=features_dir,
         model_path=model_path,
         related_transactions=related_transactions,
-        joined_path=joined_path,
     )
     context = case.context
     if mediate:

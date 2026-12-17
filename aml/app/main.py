@@ -8,7 +8,8 @@ import streamlit as st
 
 from agents import tracing
 from agents.chat_agent import ChatAgentError, run_chat_turn
-from agents.chat_tools import CHAT_TOOLS
+from agents.chat_tools import make_chat_tools
+from agents.store import make_store
 
 tracing.enable()  # Sends traces only when Langfuse keys are configured.
 
@@ -34,6 +35,12 @@ selected_alert_value = st.number_input(
     help="Enter an alert row_id, or ask the assistant to list available alerts.",
 )
 selected_alert_id: int | None = int(selected_alert_value) if selected_alert_value else None
+
+# Once per browser tab: every message runs this file again, and a MongoDB client holds a pool
+# of connections. make_store() picks MongoDB Atlas when MONGODB_URI is set, local files otherwise.
+if "store" not in st.session_state:
+    st.session_state.store = make_store()
+    st.session_state.tools = make_chat_tools(st.session_state.store)
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -61,7 +68,7 @@ if prompt:
         try:
             result = run_chat_turn(
                 st.session_state.messages,
-                CHAT_TOOLS,
+                st.session_state.tools,
                 selected_alert_id=selected_alert_id,
                 session_id=st.session_state.conversation_id,
             )
