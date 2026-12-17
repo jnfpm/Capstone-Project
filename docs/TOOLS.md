@@ -4,25 +4,34 @@ The chat assistant can call the following application tools. Tool arguments are
 validated before the tool runs, and a tool failure is returned to the assistant
 as an error result.
 
+Transactions and analyst decisions are read and written through the store
+(`agents/store.py`): MongoDB Atlas when `MONGODB_URI` is set, local files
+otherwise. The app creates one store per browser tab and gives every tool that
+store, so the tools do not know which one is in use. See
+[Failures and retries](#failures-and-retries) and `docs/ARCHITECTURE.md`.
+
 ## `list_alerts`
 
-Lists eligible alerts from the saved test scores. It reads only `row_id`,
-timestamp, score, and alert flag; it does not read ground-truth labels or call a
-language model.
+Lists eligible alerts from `aml/serving/alerts.parquet`, which
+`scripts/export_serving_files.py` copies from the saved test scores with only
+`row_id`, timestamp and score: the file holds no ground-truth label. It does
+not call a language model or the store.
 
 - **Parameters**
   - `limit` (integer, required): number of alerts to return, from 1 to 20.
 - **Returns**
   - `alerts`: list of objects with `row_id`, `timestamp`, and `score`.
 - **Failures**
-  - Returns an error if the saved test-score file is missing, unreadable, or the
+  - Returns an error if the alerts file is missing, unreadable, or the
     requested limit is invalid.
 
 ## `get_alert_details`
 
 Shows what one alert contains without running the prosecution/defense review.
 It calls `agents.service.build_alert_case()`, which scores the alert's day with
-the saved model and collects the alert's evidence.
+the saved model and the files in `aml/serving/`, and collects the alert's
+evidence: its own transaction and up to 20 transfers from the prior 48 hours,
+read from the store.
 
 - **Parameters**
   - `row_id` (integer, required): the prepared transaction row.
@@ -34,15 +43,17 @@ the saved model and collects the alert's evidence.
   - `current_decision`: the analyst's latest decision, or `null`.
   - `review_available`: whether a review of this alert is already saved.
 - **Failures**
-  - Returns an error if the row is missing, is not an eligible model alert, or
-    required local data is unavailable.
+  - Returns an error if the row is missing, is not an eligible model alert,
+    required local data is unavailable, or the store cannot be reached.
 - **External calls**
-  - None. It makes no model calls.
+  - No model calls. With `MONGODB_URI` set, it reads the transactions and the
+    current decision from MongoDB Atlas.
 - **Saved results**
   - The built case is kept in memory like reviews (up to 32 alerts, until the
     app restarts). Failures are not saved.
 - **Retries**
-  - Not needed: it reads local files only.
+  - The MongoDB driver retries a failed read once; see
+    [Failures and retries](#failures-and-retries).
 
 ## `review_alert`
 
@@ -56,7 +67,8 @@ Runs the existing mediated review for one model alert by calling
     defense reply, and mediator assessments with evidence IDs and open questions.
 - **Failures**
   - Returns an error if the row is missing, is not an eligible model alert,
-    required local data is unavailable, or a model request fails.
+    required local data is unavailable, the store cannot be reached, or a
+    model request fails.
 - **External calls**
   - A successful mediated review can make up to 18 model calls, in addition to
     the chat request. The application asks the user to agree to the provider-data
@@ -116,23 +128,28 @@ states a decision; the agents never decide.
     alert already has a decision and `confirm_change` is not `true`. Nothing
     is saved; the assistant must ask the analyst before calling again.
 - **Storage**
-  - A local SQLite file, by default `data/analyst_decisions.sqlite3`; set
-    `DECISIONS_DB_PATH` to change it. Decisions are appended, never edited or
-    deleted, so earlier decisions remain as an audit trail.
+  - With `MONGODB_URI` set, the `analyst_decisions` collection of the `clear`
+    database in MongoDB Atlas, one document per decision, numbered by a counter
+    so that decisions made in the same second keep their order. Otherwise a
+    local SQLite file, by default `data/analyst_decisions.sqlite3`; set
+    `DECISIONS_DB_PATH` to change it. Either way, decisions are appended,
+    never edited or deleted, so earlier decisions remain as an audit trail.
 - **Failures**
   - Returns an error if an argument is invalid or the database cannot be read
     or written.
 - **External calls**
-  - None.
+  - MongoDB Atlas, when `MONGODB_URI` is set. No model calls.
 - **Retries**
-  - Not retried automatically: repeating a save would record it twice.
+  - The tool is not retried: calling it again would record the decision twice.
+    The MongoDB driver retries each single-document write once after a network
+    error, and never applies a retried write twice.
 
 ## Investigation tools
 
 Only prosecution and defense receive this separate list. Each tool returns
 `evidence` (ID, source, reference, description) and a coverage note, or an
 `error` the reviewer can act on. Empty results do not prove absence.
-All lookups are local and read-only. The model cannot select accounts, files,
+All lookups are read-only; the transaction lookups read the store. The model cannot select accounts, files,
 dates or transaction columns. No tool can record a decision or start a review.
 
 | Tool | Parameters | Result and limits |
@@ -141,7 +158,7 @@ dates or transaction columns. No tool can record a decision or start a review.
 | get_transaction_history | none | Supplied transaction facts, including the target if present. The default service includes up to 20 prior transfers from 48 hours. |
 | get_model_explanation | none | Available flag, score and reasons. |
 | get_regulations | none | Original case passages, possibly empty. |
-| get_extended_history | none | Up to 20 newest transfers involving either original account from seven days inclusive to 48 hours exclusive before the alert. Includes a truncation note. Unavailable for fictional or caller-supplied histories. |
+| get_extended_history | none | Up to 20 newest transfers involving either original account from seven days inclusive to 48 hours exclusive before the alert, read from the same store as the case. The coverage note states the subsample limitation and whether the result was truncated. Unavailable for fictional or caller-supplied histories. |
 | search_regulations | query, 1–300 nonblank characters | Up to five local passages filtered by the original alert date. Rejects missing or invalid dates. |
 
 Invalid arguments, unavailable sources and exhausted lookup budgets return errors.
@@ -149,3 +166,21 @@ Each reviewer has five tool rounds and up to eight lookup attempts. Repeated
 successful queries reuse the private cache and consume an attempt. A conflicting
 evidence ID stops the review. The chat review result includes `cited_evidence`
 so the analyst can check additional sources even when the result is cached.
+
+## Failures and retries
+
+- **Coverage.** The store holds the model's account-based subsample. History is
+  complete for the sampled (seed) accounts only, and every transaction coverage
+  note begins `Source: account-based subsample; history complete for seed
+  accounts only`. An empty history is not proof that no transfer happened.
+- **Unreachable database.** The MongoDB client waits at most 5 seconds for the
+  server. The driver then retries a failed read, or a failed single-document
+  write, once.
+- **What reaches the tools.** Any remaining failure is one of
+  `store.STORE_ERRORS` (`OSError`, `sqlite3.Error`, `duckdb.Error`,
+  `PyMongoError`). The chat tools and the investigation tools catch these and
+  return an error result that names the problem, so the assistant or reviewer
+  can report it; the page does not crash.
+- **Missing local data.** Without `MONGODB_URI` and without
+  `aml/data/processed/`, a review states that the source data is missing; it
+  does not treat the missing history as an empty one.

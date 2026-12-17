@@ -138,14 +138,16 @@ independent reports:
 
 ```python
 from agents.service import review_alert
+from agents.store import make_store
 
-result = review_alert(681848)
+store = make_store()  # MongoDB Atlas if MONGODB_URI is set, local files otherwise
+result = review_alert(681848, store=store)
 print(result.debate.prosecution)
 print(result.debate.defense)
 print(result.defense_reply)
 print(result.mediation)
 
-independent_result = review_alert(681848, mediate=False)
+independent_result = review_alert(681848, store=store, mediate=False)
 ```
 
 The CLI also mediates by default. Add `--no-mediate` to skip the reply and
@@ -158,7 +160,8 @@ python aml/run_agent_review.py --row-id 681848 --no-mediate
 
 For prepared data, `service.py` uses `aml/src/sample_modeling.py` and
 `aml/models/txn_scorer.joblib`. It loads the selected alert's day from
-`aml/data/processed/preprocessed/{train,val,test}_{features,meta}.parquet`.
+`aml/serving/{train,val,test}_{features,meta}.parquet`, label-free copies of the
+preprocessed files made by `scripts/export_serving_files.py`.
 It keeps rows from their own date split with at least one seed account, matching
 the modelling notebook's evaluation population. It then applies the weighted
 daily alert rule, builds the context and starts review:
@@ -167,20 +170,24 @@ daily alert rule, builds the context and starts review:
 from agents.service import review_alert
 
 # Replace this example ID with an eligible alert from your prepared data.
-result = review_alert(681848)
+from agents.store import make_store
+
+result = review_alert(681848, store=make_store())
 print(result.debate.prosecution)
 print(result.debate.defense)
 ```
 
 This prepared-data example requires compatible preprocessing/model artifacts;
 its real-data path was not exercised by the synthetic report experiment.
-Related history is retrieved by `agents/case_data.py` from
-`aml/data/processed/hi_small_joined.parquet` when `review_alert` is called
-without an explicit `related_transactions` argument. The loader includes the
-selected transaction and up to 20 most recent transactions from the prior 48
-hours that involve either alert account. It selects explicit source columns,
+Related history is retrieved by `agents/case_data.py` through the store
+(`agents/store.py`: MongoDB Atlas when `MONGODB_URI` is set, otherwise the
+subsample files in `aml/data/processed/sample/group/`) when `review_alert` is
+called without an explicit `related_transactions` argument. The loader includes
+the selected transaction and up to 20 most recent transactions from the prior 48
+hours that involve either alert account. It returns explicit source columns only,
 excludes training labels, assigns stable transaction IDs, and adds a coverage
-note that says whether the history was capped. When the joined source file is
+note that states the subsample limitation (history is complete for seed accounts
+only) and whether the history was capped. When the local source files are
 missing, the review records that history could not be retrieved instead of
 presenting the empty result as proof that no transactions occurred. Callers can
 still pass `related_transactions` to provide their own source rows.

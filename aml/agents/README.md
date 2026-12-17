@@ -57,15 +57,19 @@ claim is correct, and a model score is not proof of laundering.
 
 ## Required project files
 
-The run needs the saved scorer, the prepared feature and metadata Parquet files,
-and the joined transaction Parquet file. The AML notebooks create these under
-`aml/models/` and `aml/data/processed/`. Use the environment that created the
-saved scorer so its Python and LightGBM versions match the model artifact.
+The run needs the saved scorer (`aml/models/`), the label-free feature and
+metadata files in `aml/serving/` (both committed), and the transactions: in
+MongoDB Atlas when `MONGODB_URI` is set, otherwise the subsample files the AML
+notebooks create under `aml/data/processed/sample/group/`. Use the environment
+that created the saved scorer so its Python and LightGBM versions match the
+model artifact.
 
 The integration code lives in:
 
 - `aml/run_agent_review.py` — short command-line entry point and readable output.
 - `agents/service.py` — scoring, source retrieval, case assembly, and handoff.
 - `agents/case_data.py` — bounded source lookup without training labels.
+- `agents/store.py` — the only code that reads transactions and analyst
+  decisions, from MongoDB Atlas or local files.
 - `agents/case_context.py` and `agents/orchestrator.py` — evidence IDs and the
   independent two-sided review flow.

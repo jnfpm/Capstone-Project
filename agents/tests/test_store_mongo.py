@@ -1,0 +1,68 @@
+"""The MongoDB store, against a real database: only with MONGODB_URI set, so a fresh clone and
+CI skip it. It uses its own database, emptied before and after, never the app's "clear"."""
+
+import os
+
+import pandas as pd
+import pytest
+from conftest import ALICE, BOB, NOON, ROWS, alert
+
+from agents.decisions import latest_decision, record_decision
+from agents.store import MongoStore, to_mongo
+
+URI = os.getenv("MONGODB_URI", "")  # config.py has loaded .env; conftest.py emptied only config's
+DATABASE = "clear_test"
+COLLECTIONS = ("transactions", "analyst_decisions", "counters")
+pytestmark = pytest.mark.skipif(not URI, reason="MONGODB_URI is not set")
+
+WINDOW = (NOON - pd.Timedelta(hours=48), NOON)
+
+
+def clear(store):
+    for name in COLLECTIONS:  # Atlas's read-write role drops collections, not databases
+        store.client[DATABASE].drop_collection(name)
+
+
+@pytest.fixture
+def mongo():
+    store = MongoStore(URI, DATABASE)
+    clear(store)  # what an earlier run left
+    store.transactions.insert_many(
+        [{"row_id": row["row_id"], **to_mongo(row)} for row in ROWS]  # as load_transactions.py
+    )
+    yield store
+    clear(store)
+    store.client.close()
+
+
+def test_the_alert_transaction_is_found_by_row_id(mongo, parquet_store):
+    assert mongo.alert_transaction(1, alert()) == parquet_store.alert_transaction(1, alert())
+
+
+def test_a_row_id_that_points_at_another_transfer_is_refused(mongo):
+    with pytest.raises(LookupError):
+        mongo.alert_transaction(2, alert())  # row 2 is Bob -> Carol, not this alert
+
+
+def test_an_unknown_row_id_raises_lookup_error(mongo):
+    with pytest.raises(LookupError):
+        mongo.alert_transaction(999, alert())
+
+
+@pytest.mark.parametrize("limit", [20, 2])
+def test_history_is_the_same_as_the_local_store_gives(mongo, parquet_store, limit):
+    mongo_rows, mongo_truncated = mongo.history(ALICE, BOB, *WINDOW, limit=limit)
+    local_rows, local_truncated = parquet_store.history(ALICE, BOB, *WINDOW, limit=limit)
+
+    assert mongo_rows == local_rows  # same rows, same order, same column names and types
+    assert mongo_truncated == local_truncated
+
+
+def test_a_changed_decision_is_appended_and_the_newest_is_current(mongo):
+    assert latest_decision(1, mongo) is None
+
+    record_decision(1, "needs_more_info", "check the sender", mongo)
+    record_decision(1, "escalate", "same pattern again", mongo)  # within the same second
+
+    assert latest_decision(1, mongo).decision == "escalate"
+    assert mongo.decisions.count_documents({"row_id": 1}) == 2  # the audit trail stays
