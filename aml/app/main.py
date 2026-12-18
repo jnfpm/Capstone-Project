@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from uuid import uuid4
 
 import streamlit as st
+
+# Streamlit puts only this file's folder on the import path. The repository root makes the
+# agents package importable where the project is not installed, as on Community Cloud.
+ROOT = str(Path(__file__).resolve().parents[2])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
 from agents import tracing
 from agents.chat_agent import ChatAgentError, run_chat_turn

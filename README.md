@@ -120,8 +120,10 @@ What to know:
   why transactions and decisions live in Atlas: without `MONGODB_URI` the deployed app has no
   history, and its decisions would be lost on the next reboot.
 - An app nobody opens for twelve hours goes to sleep. Open it before a demonstration.
-- LightGBM needs the OpenMP library. If the logs show `libgomp.so.1` missing, add a file
-  `packages.txt` with the line `libgomp1` and push.
+- `packages.txt` lists the system packages Community Cloud installs before the app starts:
+  `libgomp1`, the OpenMP library LightGBM needs on Linux.
+- `aml/app/main.py` puts the repository root on the import path, so `agents` is found
+  whether or not Community Cloud installs the project itself.
 
 ## Credits
 
