@@ -6,10 +6,24 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
+from itertools import groupby
 from numbers import Real
 from typing import Callable, Mapping, Sequence
 
 from agents.contracts import Evidence, EvidenceSource
+
+
+def compact_records(evidence: Sequence[Evidence], labels: Mapping[str, str]) -> list[dict]:
+    """Write the source and reference once per record, keeping each fact citable."""
+    records = []
+    for (source, reference), facts in groupby(evidence, key=lambda e: (e.source, e.reference)):
+        records.append({
+            "source": source,
+            "reference": reference,
+            "facts": {labels[e.id]: e.description for e in facts},
+        })
+    return records
+
 
 # These are useful case details. Training labels are intentionally not included.
 ALERT_FIELDS = (

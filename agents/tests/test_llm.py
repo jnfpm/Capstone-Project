@@ -14,7 +14,8 @@ if __package__ in (None, ""):
 
 from agents import config
 from agents.contracts import Evidence
-from agents.llm import generate_report
+from agents.llm import _Citations, generate_report
+from agents.prompts import EVIDENCE_CHECK, REPORT_STYLE, ROLE_FOCUS, investigation_prompt
 
 
 class GenerateReportTests(unittest.TestCase):
@@ -30,6 +31,25 @@ class GenerateReportTests(unittest.TestCase):
                 description="The transfer was cross-border.",
             )
         ]
+
+    def test_both_writing_steps_receive_the_correct_role_and_checks(self):
+        # Capture the actual prompts sent to the fake model. This checks the
+        # instructions, not whether a live model will follow them.
+        for role, other in (("prosecution", "defense"), ("defense", "prosecution")):
+            with self.subTest(role=role):
+                generate = Mock(return_value=json.dumps({
+                    "agent": role,
+                    "findings": [{"claim": "Cross-border transfer.", "evidence_ids": ["transaction-1"]}],
+                }))
+                generate_report(role, self.evidence, text_generator=generate)
+                self.assertEqual(generate.call_count, 2)
+                for call in generate.call_args_list:
+                    system = call.args[0]
+                    self.assertIn(ROLE_FOCUS[role], system)
+                    self.assertNotIn(ROLE_FOCUS[other], system)
+                    self.assertIn(REPORT_STYLE, system)
+                    self.assertIn(EVIDENCE_CHECK, system)
+                self.assertIn("search_regulations", investigation_prompt(role))
 
     def test_builds_report_from_mocked_json_response(self):
         # The fake generator captures prompts instead of contacting an API.
@@ -240,12 +260,30 @@ class GenerateReportTests(unittest.TestCase):
         # Local validation remains necessary even when the API constrains shape.
         self.assertEqual(client.messages.create.call_count, 2)
         for call in client.messages.create.call_args_list:
+            self.assertNotIn("cache_control", call.kwargs)
             prompt = call.kwargs["messages"][0]["content"]
-            self.assertIn('"id": "E1"', prompt)
+            self.assertIn('"facts":{"E1":', prompt)
             schema = call.kwargs["output_config"]["format"]["schema"]
             findings = schema["properties"]["findings"]
             self.assertEqual(findings["minItems"], 1)
             self.assertEqual(findings["items"]["properties"]["evidence_ids"]["minItems"], 1)
+
+    def test_grouped_facts_keep_their_source_order_and_citations(self):
+        evidence = [
+            Evidence("a", "transaction", "transfer 1", "Amount: 10"),
+            Evidence("b", "transaction", "transfer 1", "Currency: EUR"),
+            Evidence("c", "transaction", "transfer 2", "Amount: 10"),
+            Evidence("d", "case_record", "transfer 2", "Amount: 10"),
+        ]
+        packet = _Citations(evidence, compact=True)
+        records = json.loads(packet.json)
+        self.assertEqual(len(records), 3)
+        restored = [
+            Evidence(packet.decode[key], record["source"], record["reference"], description)
+            for record in records
+            for key, description in record["facts"].items()
+        ]
+        self.assertEqual(restored, evidence)
 
     def test_unknown_short_label_stops_before_revision(self):
         # Only E1 exists. A made-up label must never become a valid citation.

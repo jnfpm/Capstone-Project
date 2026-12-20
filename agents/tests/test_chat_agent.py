@@ -96,6 +96,8 @@ class ChatToolTests(unittest.TestCase):
 
         self.assertEqual(result.text, "Alert found.")
         self.assertEqual(result.tools_used, ("echo",))
+        for call in client.messages.create.call_args_list:
+            self.assertNotIn("cache_control", call.kwargs)
         tool_result = client.messages.create.call_args_list[1].kwargs["messages"][-1]
         self.assertEqual(tool_result["content"][0]["type"], "tool_result")
 
