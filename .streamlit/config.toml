@@ -1,0 +1,32 @@
+# CLEAR app theme. The full palette, including verdict colours, is in aml/app/styles.py.
+# Warm cream pages, lilac sidebar, violet only for what matters (main buttons, links,
+# the selected alert); lilac tint as a quiet highlight; charcoal for text, never pure black.
+
+[client]
+toolbarMode = "minimal"  # Hide developer buttons so the header stays clean.
+
+[theme]
+base = "light"
+primaryColor = "#6B3FDE"              # Violet, same hue family as the sidebar lilac
+backgroundColor = "#FCF9F2"           # Warm cream
+secondaryBackgroundColor = "#FFFFFF"  # Panels and inputs: white cards on the cream
+textColor = "#2B2E35"                 # Charcoal
+linkColor = "#6B3FDE"
+borderColor = "#E8E1EC"               # Warm lilac-grey, visible on both cream and white
+showWidgetBorder = true
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono&display=swap"
+headingFontWeights = [600, 600, 600, 600, 600, 600]  # Only 400-600 are loaded.
+baseRadius = "small"
+violetColor = "#6B3FDE"
+# Muted status colours, matching the mediator verdicts (used by st.success, st.warning, ...).
+greenColor = "#2E8B6A"
+orangeColor = "#C98A1A"
+redColor = "#C2453D"
+grayColor = "#7A7F8C"
+chartCategoricalColors = ["#6B3FDE", "#B08AE9", "#2B2E35", "#6B6678", "#E6D9FB"]
+
+[theme.sidebar]
+backgroundColor = "#B08AE9"           # Lilac
+secondaryBackgroundColor = "#FFFFFF"  # Hover and selected menu items stand out as white.
+borderColor = "#9E76DC"

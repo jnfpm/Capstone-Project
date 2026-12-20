@@ -87,6 +87,11 @@ class Store(Protocol):
 
     def latest_decision(self, row_id: int) -> AnalystDecision | None: ...
 
+    def current_decisions(self) -> dict[int, str]:
+        """The newest decision value of every alert that has one, by row_id, in one read:
+        the alert list shows a status for each of its alerts."""
+        ...
+
     def add_decision(self, decision: AnalystDecision) -> None:
         """Append, never edit: the newest decision is the current one."""
         ...
@@ -223,6 +228,14 @@ class ParquetStore:
             ).fetchone()
         return AnalystDecision(*row) if row else None
 
+    def current_decisions(self) -> dict[int, str]:
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                "SELECT row_id, decision FROM analyst_decisions AS d "
+                "WHERE id = (SELECT MAX(id) FROM analyst_decisions WHERE row_id = d.row_id)"
+            ).fetchall()
+        return {int(row_id): decision for row_id, decision in rows}
+
     def add_decision(self, decision: AnalystDecision) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute(
@@ -307,6 +320,16 @@ class MongoStore:
             {"row_id": row_id}, {"_id": 0, "seq": 0}, sort=[("seq", -1)]
         )
         return AnalystDecision(**document) if document else None
+
+    def current_decisions(self) -> dict[int, str]:
+        newest_first = [  # the index (row_id, seq desc) serves the sort
+            {"$sort": {"row_id": 1, "seq": -1}},
+            {"$group": {"_id": "$row_id", "decision": {"$first": "$decision"}}},
+        ]
+        return {
+            int(document["_id"]): document["decision"]
+            for document in self.decisions.aggregate(newest_first)
+        }
 
     def add_decision(self, decision: AnalystDecision) -> None:
         # A counter, not the time: two decisions in the same second still have an order.

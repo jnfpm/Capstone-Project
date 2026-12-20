@@ -45,7 +45,7 @@ uv run streamlit run aml/app/main.py
 
 `agents/store.py` is the only code that reads or writes transactions and decisions.
 `make_store()` returns a `MongoStore` when `MONGODB_URI` is set and a `ParquetStore` (local
-Parquet files read with DuckDB, plus SQLite) when it is not. Both have the same four methods
+Parquet files read with DuckDB, plus SQLite) when it is not. Both have the same five methods
 and return the same column names, so the agents and tools never know which one ran. The app
 makes one store per browser tab, in `st.session_state`.
 
