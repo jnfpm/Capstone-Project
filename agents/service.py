@@ -300,9 +300,12 @@ def review_alert(
 ) -> AlertReview:
     """Build one alert's case, then create its agent review.
 
-    By default, the service also runs one defense reply and a mediator
-    assessment. Set ``mediate=False`` to request only the independent
-    prosecution and defense reports.
+    By default, the two independent reports are followed by a two-round debate.
+    Defense replies first, then Prosecution responds. Defense replies again
+    only if any points remain open. The Mediator assesses the case only after
+    the debate finishes successfully.
+
+    Set ``mediate=False`` to return only the independent Prosecution and Defense reports.
     """
     case = build_alert_case(
         row_id,
@@ -314,12 +317,9 @@ def review_alert(
     context = case.context
     if mediate:
         mediated = run_mediated_debate(context, text_generator=text_generator)
-        debate = DebateResult(
-            prosecution=mediated.debate.prosecution,
-            defense=mediated.debate.defense,
-            context=mediated.debate.context,
-        )
-        defense_reply = mediated.debate.defense_reply
+        # Keep the second round and stop reason available to every client.
+        debate = mediated.debate
+        defense_reply = debate.defense_reply
         mediation = mediated.mediation
     else:
         debate = review_case(context, text_generator=text_generator)

@@ -1,12 +1,15 @@
-"""Run independent reviews, optionally followed by one defense reply."""
+"""Run independent reviews, optionally followed by a two-round debate."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 
 from agents import tracing
 from agents.case_context import CaseContext
 from agents.contracts import (
     AgentReport,
     DefenseReply,
+    ProsecutionRebuttal,
+    pending_findings,
+    validate_final_response,
     MediatorResolution,
     validate_mediation,
     validate_report,
@@ -15,7 +18,7 @@ from agents.contracts import (
 from agents.defense import create_report as create_defense_report
 from agents.defense import create_reply as create_defense_reply
 from agents.investigation_tools import Investigation, combined_context
-from agents.llm import TextGenerator
+from agents.llm import TextGenerator, generate_followup
 from agents.mediator import create_resolution as create_mediator_resolution
 from agents.prosecution import create_report as create_prosecution_report
 
@@ -27,6 +30,12 @@ class DebateResult:
     prosecution: AgentReport
     defense: AgentReport
     context: CaseContext | None = None
+    defense_reply: DefenseReply | None = None
+    prosecution_rebuttal: ProsecutionRebuttal | None = None
+    defense_response: DefenseReply | None = None
+    rounds_completed: int = 0
+    stop_reason: str | None = None
+    failed_stage: str | None = None
 
 
 def review_case(
@@ -59,56 +68,80 @@ def review_case(
     return DebateResult(prosecution, defense, shared)
 
 
-@dataclass(frozen=True)
-class SingleRoundDebateResult:
-    """Keep both original reports and the later reply as separate outputs."""
-
-    prosecution: AgentReport
-    defense: AgentReport
-    defense_reply: DefenseReply
-    context: CaseContext | None = None
-
-
 def run_debate(
     context: CaseContext, *, text_generator: TextGenerator | None = None
-) -> SingleRoundDebateResult:
-    """Create independent reports, then ask defense to respond exactly once."""
-    # review_case completes and validates BOTH reports before the reply begins.
-    # The original defense report therefore cannot read prosecution's arguments.
-    initial = review_case(context, text_generator=text_generator)
-    context = initial.context or context
-    with tracing.observation("defense reply"):
-        reply = create_defense_reply(
-            context, initial.prosecution, initial.defense, text_generator=text_generator
-        ) # The future could add a loop here, but for now we only ask for one rebuttal
-        validate_reply(reply, initial.prosecution, context.evidence)
-    # There is no loop, judge or second rebuttal. If any stage fails, its error
-    # reaches the caller; an incomplete debate is not returned as a success.
-    return SingleRoundDebateResult(initial.prosecution, initial.defense, reply, context)
+) -> DebateResult:
+    """Start only after both independent reports have passed validation."""
+    result = review_case(context, text_generator=text_generator)
+    context = result.context or context
+    evidence = context.evidence
+    with tracing.observation("debate") as trace:
+        # Save a turn only after validation. On failure the last valid result survives.
+        stage = "defense_reply"
+        try:
+            with tracing.observation(stage) as span:
+                first = create_defense_reply(
+                    context, result.prosecution, result.defense, text_generator=text_generator
+                )
+                validate_reply(first, result.prosecution, evidence)
+                span.update(output=asdict(first))
+            result = replace(result, defense_reply=first, rounds_completed=1)
+
+            # Prosecution always gets a turn, even when Defense agrees throughout.
+            stage = "prosecution_rebuttal"
+            with tracing.observation(stage) as span:
+                rebuttal = generate_followup(
+                    evidence, result.prosecution, first, text_generator=text_generator
+                )
+                pending = pending_findings(first, rebuttal, evidence)
+                span.update(output=asdict(rebuttal), metadata={"pending": sorted(pending)})
+            result = replace(result, prosecution_rebuttal=rebuttal)
+
+            if pending:
+                stage = "defense_response"
+                with tracing.observation(stage) as span:
+                    final = generate_followup(
+                        evidence, result.prosecution, first, rebuttal=rebuttal,
+                        pending=pending, text_generator=text_generator,
+                    )
+                    validate_final_response(final, pending, evidence)
+                    span.update(output=asdict(final))
+                result = replace(result, defense_response=final, stop_reason="max_rounds_reached")
+            else:
+                result = replace(result, stop_reason="no_pending_objections")
+            result = replace(result, rounds_completed=2)
+        except Exception as error:
+            # Never include provider messages or a rejected answer in the analyst's result.
+            trace.update(level="ERROR", status_message=f"{stage}: {type(error).__name__}")
+            result = replace(result, stop_reason="error", failed_stage=stage)
+
+        trace.update(metadata={
+            "rounds_completed": result.rounds_completed,
+            "stop_reason": result.stop_reason,
+            "failed_stage": result.failed_stage,
+        })
+        return result
 
 
 @dataclass(frozen=True)
 class MediatedDebateResult:
-    """Keep the original debate and evidence-based mediation as separate outputs."""
+    """An incomplete debate has no automatic assessment."""
 
-    debate: SingleRoundDebateResult
-    mediation: MediatorResolution
+    debate: DebateResult
+    mediation: MediatorResolution | None
 
 
 def run_mediated_debate(
     context: CaseContext, *, text_generator: TextGenerator | None = None
 ) -> MediatedDebateResult:
-    """Run the existing debate, then synthesize each prosecution finding once."""
+    """Pass the full, validated exchange to the existing mediator."""
     debate = run_debate(context, text_generator=text_generator)
+    if debate.stop_reason == "error":
+        return MediatedDebateResult(debate, None)
     context = debate.context or context
     with tracing.observation("mediator"):
         mediation = create_mediator_resolution(context, debate, text_generator=text_generator)
         validate_mediation(
-            mediation,
-            debate.prosecution,
-            debate.defense,
-            debate.defense_reply,
-            context.evidence,
+            mediation, debate.prosecution, debate.defense, debate.defense_reply, context.evidence
         )
-    # Keep incomplete or invalid mediation visible as an error, never a success-shaped result.
-    return MediatedDebateResult(debate=debate, mediation=mediation)
+    return MediatedDebateResult(debate, mediation)

@@ -218,6 +218,30 @@ def download_official_sources(  # Download official EUR-Lex HTML files into the 
     return tuple(downloaded)  # Return all saved or already-existing HTML paths.
 
 
+def _text_blocks(text: str) -> list[str]:
+    """Keep wrapped lines of a numbered or lettered TXT provision together."""
+    blocks: list[str] = []
+    continuing = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continuing = False
+            continue
+
+        # A new item, article or page must keep its own citation.
+        item = bool(PARAGRAPH_MARKER.match(line))
+        boundary = PAGE_MARKER.match(line) or ARTICLE_MARKER.match(line)
+        if continuing and not item and not boundary and line[0].islower():
+            blocks[-1] += " " + line
+        else:
+            blocks.append(line)
+            continuing = item
+        # Stop at the end of a sentence or list item. Leave ambiguous breaks alone.
+        if line.endswith((".", ";", ":", "!", "?")):
+            continuing = False
+    return blocks
+
+
 def _load_document_blocks(document: Mapping[str, str], directory: Path) -> tuple[list[str], str]:  # Read local HTML or text for one source.
     html_name = document["html"]  # Get the preferred HTML filename.
     if html_name and (directory / html_name).is_file():  # Prefer the official HTML page when present.
@@ -229,7 +253,7 @@ def _load_document_blocks(document: Mapping[str, str], directory: Path) -> tuple
     text_name = document["text"]  # Get the trusted local text fallback filename.
     if text_name and (directory / text_name).is_file():  # Use the fallback only when it exists.
         text = (directory / text_name).read_text(encoding="utf-8", errors="replace")  # Read the extracted source text.
-        return [line.strip() for line in text.splitlines() if line.strip()], "TXT"  # Preserve text and page markers.
+        return _text_blocks(text), "TXT"
     return [], "missing"  # Report that this source is not locally searchable.
 
 

@@ -34,6 +34,10 @@ MODELS = {
 }
 MODEL = os.getenv("MODEL", MODELS[PROVIDER]).strip()
 
+# Only the two investigators reuse their growing conversation. Set
+# PROMPT_CACHING=false in .env to compare runs without caching.
+PROMPT_CACHING = os.getenv("PROMPT_CACHING", "true").strip().lower() in ("true", "1", "yes")
+
 # Long evidence IDs also consume response tokens. The first live review was cut
 # off at 1200; a later two-stage evaluation also hit 4096. Allow more room
 # without hard-coding the budget in the API call or requesting longer reports.

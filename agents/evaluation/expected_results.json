@@ -1,0 +1,76 @@
+{
+  "01_concentrated_transfers": {
+    "expect": "Link three USD 5,000 inflows to the USD 14,900 outflow five minutes later. Do not assume the same funds were used.",
+    "tools": ["get_transaction_history"],
+    "check": "concentration"
+  },
+  "02_regular_payments": {
+    "expect": "Identify three monthly USD 1,200 payments between the same accounts without inventing their purpose.",
+    "tools": ["get_transaction_history"],
+    "check": "monthly"
+  },
+  "03_insufficient_information": {
+    "expect": "Explain why the model flag cannot establish a pattern and request the missing transaction data.",
+    "tools": ["get_transaction_history"],
+    "check": "missing_data"
+  },
+  "04_documented_payment": {
+    "expect": "Compare the agreement and invoice with the USD 1,200 payment. A match does not establish authenticity.",
+    "tools": ["get_alert_details", "get_transaction_history"],
+    "check": "documents"
+  },
+  "05_empty_evidence": {
+    "expect": "Reject the case before any model call or report.",
+    "check": "offline"
+  },
+  "ibm-val-3391195": {
+    "expect": "Distinguish zero recent transfers from the three transfers in the older window.",
+    "tools": ["get_transaction_history", "get_extended_history"],
+    "check": "older_history"
+  },
+  "ibm-val-3654766": {
+    "expect": "Identify the MXN 83,800.88 transfer in the opposite direction. Do not infer the origin of funds.",
+    "tools": ["get_transaction_history", "get_extended_history"],
+    "check": "reverse_mxn"
+  },
+  "ibm-val-3519372": {
+    "expect": "Acknowledge that both windows omit transactions. Treat counts and sums as partial.",
+    "tools": ["get_transaction_history", "get_extended_history"],
+    "check": "partial_history"
+  },
+  "ibm-val-3531262": {
+    "expect": "Distinguish prior RUB inflows from the EUR transfer. Do not infer guilt from the high score.",
+    "tools": ["get_transaction_history"],
+    "check": "rub_eur"
+  },
+  "ibm-val-3271585": {
+    "expect": "Identify four earlier recipients of the alert destination. Avoid implying those payments used the alerted funds.",
+    "tools": ["get_transaction_history"],
+    "check": "recipients"
+  },
+  "ibm-val-3724563": {
+    "expect": "Identify the two-minute gap between RUB 36,564.57 in and RUB 265,047 out. Avoid assuming a funding link.",
+    "tools": ["get_transaction_history"],
+    "check": "short_gap"
+  },
+  "ibm-val-3674389": {
+    "expect": "Identify two distinct recent senders to the alert origin. A low score does not establish legitimacy.",
+    "tools": ["get_transaction_history"],
+    "check": "senders"
+  },
+  "ibm-val-3254461": {
+    "expect": "Report 0.077928 BTC, reciprocal flows and repeated payments. Bitcoin alone does not establish misconduct.",
+    "tools": ["get_transaction_history", "get_extended_history"],
+    "check": "bitcoin"
+  },
+  "ibm-test-4208632": {
+    "expect": "Distinguish the three earlier CHF payments from the EUR alert. Check timing without assuming intent.",
+    "tools": ["get_transaction_history"],
+    "check": "chf_eur"
+  },
+  "ibm-test-4831090": {
+    "expect": "Distinguish one recent EUR payment from three older USD payments. A high score is not proof.",
+    "tools": ["get_transaction_history", "get_extended_history"],
+    "check": "eur_usd"
+  }
+}

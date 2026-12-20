@@ -74,11 +74,21 @@ def review(row_id: int, *, mediate: bool = True) -> None:
 
     print_report("PROSECUTION REVIEW", result.debate.prosecution)
     print_report("DEFENSE REVIEW", result.debate.defense)
-    if result.defense_reply is not None:
-        print("\nDEFENSE REPLY")
-        for reply in result.defense_reply.replies:
-            print(f"{reply.prosecution_finding}. {reply.position}: {reply.claim}")
-            print(f"   Evidence: {', '.join(reply.evidence_ids)}")
+    debate = result.debate
+    for label, turn in (
+        ("DEFENSE REPLY", result.defense_reply),
+        ("PROSECUTION REBUTTAL", debate.prosecution_rebuttal),
+        ("FINAL DEFENSE RESPONSE", debate.defense_response),
+    ):
+        if turn:
+            print(f"\n{label}")
+            for reply in turn.replies:
+                print(f"{reply.prosecution_finding}. {reply.position}: {reply.claim}")
+                print(f"   Evidence: {', '.join(reply.evidence_ids)}")
+    if debate.stop_reason:
+        print(f"\nRounds completed: {debate.rounds_completed} | Stop: {debate.stop_reason}")
+    if debate.failed_stage:
+        raise SystemExit(f"Incomplete debate at {debate.failed_stage}. Mediation skipped.")
     if result.mediation is not None:
         print("\nMEDIATOR ASSESSMENT")
         for finding in result.mediation.findings:
@@ -107,13 +117,13 @@ def main() -> None:
     choice.add_argument(
         "--row-id",
         type=int,
-        help="review this prepared transaction row (up to 18 API calls by default)",
+        help="review this prepared transaction row (up to 20 API calls by default)",
     )
     parser.add_argument(
         "--no-mediate",
         dest="mediate",
         action="store_false",
-        help="skip the defense reply and mediator; run only the independent reviews",
+        help="skip the debate and mediator; run only the independent reviews",
     )
     parser.set_defaults(mediate=True)
     parser.add_argument(

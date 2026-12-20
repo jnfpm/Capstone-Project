@@ -11,7 +11,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from agents.case_context import build_case_context
-from agents.contracts import AgentReport, DefenseReply, Finding, ReplyFinding
+from agents.contracts import AgentReport, DefenseReply, Finding, ProsecutionRebuttal, ReplyFinding
 from agents.orchestrator import review_case, run_debate
 from agents.prosecution import create_report as prosecution_review
 from agents.defense import create_report as defense_review
@@ -208,6 +208,9 @@ class ReviewCaseTests(unittest.TestCase):
             patch("agents.orchestrator.create_prosecution_report", side_effect=create_prosecution),
             patch("agents.orchestrator.create_defense_report", side_effect=create_defense),
             patch("agents.orchestrator.create_defense_reply", side_effect=create_reply),
+            patch("agents.orchestrator.generate_followup", return_value=ProsecutionRebuttal(
+                "prosecution", [ReplyFinding(1, "withdraw", "Agreed.", [self.context.evidence[0].id])]
+            )) as followup,
         ):
             result = run_debate(self.context)
 
@@ -215,6 +218,8 @@ class ReviewCaseTests(unittest.TestCase):
         self.assertIs(result.prosecution, self.prosecution_report)
         self.assertIs(result.defense, self.defense_report)
         self.assertIs(result.defense_reply, reply)
+        followup.assert_called_once()
+        self.assertEqual(result.stop_reason, "no_pending_objections")
 
     def test_run_debate_rejects_reply_to_unknown_prosecution_finding(self):
         # Keep the final reply validator active and return an invalid target.
@@ -240,8 +245,9 @@ class ReviewCaseTests(unittest.TestCase):
             ),
             patch("agents.orchestrator.create_defense_reply", return_value=invalid_reply),
         ):
-            with self.assertRaisesRegex(ValueError, "unknown prosecution finding"):
-                run_debate(self.context)
+            result = run_debate(self.context)
+        self.assertEqual(result.failed_stage, "defense_reply")
+        self.assertIsNone(result.defense_reply)
 
     def test_run_debate_rejects_nonpositive_reply_target(self):
         invalid_reply = DefenseReply(
@@ -266,8 +272,9 @@ class ReviewCaseTests(unittest.TestCase):
             ),
             patch("agents.orchestrator.create_defense_reply", return_value=invalid_reply),
         ):
-            with self.assertRaisesRegex(ValueError, "unknown prosecution finding"):
-                run_debate(self.context)
+            result = run_debate(self.context)
+        self.assertEqual(result.failed_stage, "defense_reply")
+        self.assertIsNone(result.defense_reply)
 
     def test_run_debate_does_not_start_reply_if_an_initial_report_fails(self):
         # A failed initial defense report must stop the debate before its reply.
@@ -287,7 +294,7 @@ class ReviewCaseTests(unittest.TestCase):
             create_reply.assert_not_called()
 
     def test_run_debate_does_not_return_success_if_reply_generation_fails(self):
-        # A failed reply must propagate instead of returning only the two reports.
+        # A failed reply must leave a visible error alongside the two valid reports.
         failure = RuntimeError("Defense reply is unavailable.")
         with (
             patch(
@@ -300,10 +307,11 @@ class ReviewCaseTests(unittest.TestCase):
             ),
             patch("agents.orchestrator.create_defense_reply", side_effect=failure),
         ):
-            with self.assertRaises(RuntimeError) as caught:
-                run_debate(self.context)
-
-            self.assertIs(caught.exception, failure)
+            result = run_debate(self.context)
+        self.assertEqual(result.stop_reason, "error")
+        self.assertEqual(result.rounds_completed, 0)
+        self.assertIs(result.prosecution, self.prosecution_report)
+        self.assertIsNone(result.defense_reply)
 
 
 if __name__ == "__main__":

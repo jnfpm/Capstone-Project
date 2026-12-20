@@ -1,0 +1,124 @@
+"""Exercise debate decisions offline, starting with two valid reports."""
+
+import json
+import unittest
+from unittest.mock import Mock, patch
+
+from agents.case_context import CaseContext
+from agents.contracts import AgentReport, Evidence, Finding
+from agents.orchestrator import DebateResult, run_debate, run_mediated_debate
+
+
+def turn(agent, *points, citation="tx"):
+    # Each pair is an original finding number and the position taken on it.
+    replies = [
+        {"prosecution_finding": number, "position": position,
+         "claim": f"Response to {number}", "evidence_ids": [citation]}
+        for number, position in points
+    ]
+    return json.dumps({"agent": agent, "replies": replies})
+
+
+class DebateTests(unittest.TestCase):
+    def setUp(self):
+        self.context = CaseContext("case", (
+            Evidence("alert", "model_output", "model", "Model output alert: True"),
+            Evidence("tx", "transaction", "tx", "Amount Paid: 100"),
+            Evidence("other", "transaction", "tx", "Payment Format: ACH"),
+        ))
+        self.initial = DebateResult(
+            AgentReport("prosecution", [Finding(f"Original {i}", ["tx"]) for i in (1, 2, 3)]),
+            AgentReport("defense", [Finding("Independent view", ["tx"])]),
+            self.context,
+        )
+        review = patch("agents.orchestrator.review_case", return_value=self.initial)
+        review.start()
+        self.addCleanup(review.stop)
+
+    def test_all_nine_position_pairs(self):
+        # Only these pairs need a final response. Prosecution always speaks.
+        pending = {
+            ("agree", "revise"), ("qualify", "revise"), ("disagree", "revise"),
+            ("qualify", "maintain"), ("disagree", "maintain"),
+        }
+        for first in ("agree", "qualify", "disagree"):
+            for second in ("maintain", "revise", "withdraw"):
+                with self.subTest(first=first, second=second):
+                    generate = Mock(side_effect=[
+                        turn("defense", (2, first)),
+                        turn("prosecution", (2, second)),
+                        turn("defense", (2, "qualify")),
+                    ])
+                    result = run_debate(self.context, text_generator=generate)
+                    needs_reply = (first, second) in pending
+                    reason = "max_rounds_reached" if needs_reply else "no_pending_objections"
+                    self.assertEqual(result.stop_reason, reason)
+                    self.assertEqual(result.rounds_completed, 2)
+                    self.assertEqual(generate.call_count, 3 if needs_reply else 2)
+                    self.assertEqual(result.defense_response is not None, needs_reply)
+                    self.assertIsNotNone(result.prosecution_rebuttal)
+
+    def test_only_pending_threads_continue_but_all_evidence_stays_available(self):
+        generate = Mock(side_effect=[
+            turn("defense", (3, "qualify"), (1, "agree")),
+            turn("prosecution", (3, "maintain")),
+            turn("defense", (3, "disagree"), citation="other"),
+        ])
+        result = run_debate(self.context, text_generator=generate)
+        self.assertEqual(result.defense_response.replies[0].evidence_ids, ["other"])
+        self.assertEqual(result.prosecution, self.initial.prosecution)
+        for index, expected in ((1, [1, 3]), (2, [3])):
+            prompt = generate.call_args_list[index].args[1]
+            self.assertIn("Payment Format: ACH", prompt)
+            arguments = prompt.split("Arguments under discussion:\n")[1]
+            threads = json.loads(arguments.split("\n\nOriginal evidence:")[0])
+            self.assertEqual([t["prosecution_finding"] for t in threads], expected)
+            self.assertEqual(threads[-1]["original"]["claim"], "Original 3")
+
+    def test_invalid_first_reply_stops_before_prosecution(self):
+        for bad in (
+            "bad json", turn("defense"), turn("defense", (True, "agree")),
+            turn("defense", (1, "maintain")), turn("prosecution", (1, "agree")),
+            turn("defense", (1, "agree"), (1, "qualify")),
+            turn("defense", (1, "agree"), citation="made-up"),
+        ):
+            with self.subTest(bad=bad):
+                generate = Mock(return_value=bad)
+                result = run_debate(self.context, text_generator=generate)
+                self.assertEqual(result.failed_stage, "defense_reply")
+                self.assertIsNone(result.defense_reply)
+                self.assertEqual(result.rounds_completed, 0)
+                self.assertEqual(generate.call_count, 1)
+
+    def test_prosecution_cannot_skip_objections_or_add_unmentioned_findings(self):
+        for points in ([(1, "maintain")], [(2, "withdraw")], [(1, "revise"), (2, "maintain"), (3, "withdraw")]):
+            with self.subTest(points=points):
+                generate = Mock(side_effect=[
+                    turn("defense", (1, "disagree"), (2, "qualify")),
+                    turn("prosecution", *points),
+                ])
+                result = run_debate(self.context, text_generator=generate)
+                self.assertEqual(result.failed_stage, "prosecution_rebuttal")
+                self.assertIsNotNone(result.defense_reply)
+                self.assertIsNone(result.prosecution_rebuttal)
+                self.assertEqual(generate.call_count, 2)
+
+    @patch("agents.orchestrator.create_mediator_resolution")
+    def test_failed_final_turn_preserves_valid_work_without_mediation(self, mediate):
+        for bad in (RuntimeError("provider unavailable"), turn("defense", (1, "agree")),
+                    turn("defense", (2, "agree"), (3, "agree"), (1, "agree"))):
+            with self.subTest(bad=bad):
+                generate = Mock(side_effect=[
+                    turn("defense", (1, "qualify"), (2, "qualify"), (3, "agree")),
+                    turn("prosecution", (1, "maintain"), (2, "revise"), (3, "withdraw")),
+                    bad,
+                ])
+                result = run_mediated_debate(self.context, text_generator=generate)
+                self.assertEqual(result.debate.stop_reason, "error")
+                self.assertEqual(result.debate.failed_stage, "defense_response")
+                self.assertEqual(result.debate.rounds_completed, 1)
+                self.assertIsNotNone(result.debate.prosecution_rebuttal)
+                self.assertIsNone(result.debate.defense_response)
+                self.assertIsNone(result.mediation)
+                self.assertEqual(generate.call_count, 3)
+                mediate.assert_not_called()
