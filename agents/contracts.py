@@ -72,21 +72,29 @@ class AgentReport:
 
 
 @dataclass(frozen=True)
-class ReplyFinding: # Nós estamos a criar isto porque vamos ter  de responder a varias conclusoes
+class ReplyFinding:
     """One response to a numbered conclusion in the prosecution report."""
 
     # Number 1 means the first prosecution finding, not an evidence ID.
     prosecution_finding: int
-    position: Literal["agree", "qualify", "disagree"]
+    position: Literal["agree", "qualify", "disagree", "maintain", "revise", "withdraw"]
     claim: str
     evidence_ids: list[str]
 
 
 @dataclass(frozen=True)
 class DefenseReply:
-    """The defense's single reply, kept separate from its original report."""
+    """One defense turn, kept separate from the independent report."""
 
     agent: Literal["defense"]
+    replies: list[ReplyFinding]
+
+
+@dataclass(frozen=True)
+class ProsecutionRebuttal:
+    """Each position describes what happens to the original prosecution claim."""
+
+    agent: Literal["prosecution"]
     replies: list[ReplyFinding]
 
 
@@ -114,32 +122,42 @@ class MediatorResolution:
 # JSON Schema ``minimum`` keyword. The validators below still enforce the range.
 # The reply needs a different form from an independent report: every point
 # must say which prosecution conclusion it addresses. Evidence stays separate.
-REPLY_JSON_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "agent": {"type": "string", "enum": ["defense"]},
-        "replies": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-                "type": "object",
-                "properties": {
-                    "prosecution_finding": {"type": "integer"},
-                    "position": {"type": "string", "enum": ["agree", "qualify", "disagree"]},
-                    "claim": {"type": "string", "minLength": 1},
-                    "evidence_ids": {
-                        "type": "array", "minItems": 1,
-                        "items": {"type": "string"},
+DEFENSE_POSITIONS = ["agree", "qualify", "disagree"]
+PROSECUTION_POSITIONS = ["maintain", "revise", "withdraw"]
+
+
+def _reply_schema(speaker, positions):
+    """Both speakers use the same fields but have different choices."""
+    return {
+        "type": "object",
+        "properties": {
+            "agent": {"type": "string", "enum": [speaker]},
+            "replies": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "prosecution_finding": {"type": "integer"},
+                        "position": {"type": "string", "enum": positions},
+                        "claim": {"type": "string", "minLength": 1},
+                        "evidence_ids": {
+                            "type": "array", "minItems": 1,
+                            "items": {"type": "string"},
+                        },
                     },
+                    "required": ["prosecution_finding", "position", "claim", "evidence_ids"],
+                    "additionalProperties": False,
                 },
-                "required": ["prosecution_finding", "position", "claim", "evidence_ids"],
-                "additionalProperties": False,
             },
         },
-    },
-    "required": ["agent", "replies"],
-    "additionalProperties": False,
-}
+        "required": ["agent", "replies"],
+        "additionalProperties": False,
+    }
+
+
+REPLY_JSON_SCHEMA = _reply_schema("defense", DEFENSE_POSITIONS)
+REBUTTAL_JSON_SCHEMA = _reply_schema("prosecution", PROSECUTION_POSITIONS)
 
 
 MEDIATION_JSON_SCHEMA = {
@@ -193,29 +211,64 @@ def validate_reply(
     reply: DefenseReply, prosecution: AgentReport, evidence: Sequence[Evidence]
 ) -> None:
     """Check response targets and citations, not whether the reasoning is true."""
-    if reply.agent != "defense":
-        raise ValueError("reply agent must be 'defense'.")
     if prosecution.agent != "prosecution":
         raise ValueError("reply requires a prosecution report.")
     validate_report(prosecution, evidence)
-    seen_targets = set()
-    for item in reply.replies:
-        target = item.prosecution_finding
-        # bool is a subclass of int in Python; True must not mean conclusion 1.
-        if type(target) is not int or not 1 <= target <= len(prosecution.findings):
-            raise ValueError("reply targets an unknown prosecution finding.")
-        if target in seen_targets:
-            raise ValueError("combine replies to the same prosecution finding.")
-        seen_targets.add(target)
-        if item.position not in ("agree", "qualify", "disagree"):
-            raise ValueError("reply position must be agree, qualify or disagree.")
+    targets = set(range(1, len(prosecution.findings) + 1))
+    _validate_turn(reply, "defense", targets, evidence)
 
-    # Reuse the existing checks for non-empty claims and original evidence IDs.
-    # A prosecution conclusion number is never accepted as a new evidence fact.
-    validate_report(
-        AgentReport("defense", [Finding(item.claim, item.evidence_ids) for item in reply.replies]),
-        evidence,
-    )
+
+def _validate_turn(turn, speaker: AgentName, targets: set[int], evidence: Sequence[Evidence]) -> set[int]:
+    """The original finding number stays the same even if other points are skipped."""
+    if turn.agent != speaker:
+        raise ValueError(f"reply agent must be '{speaker}'.")
+    positions = DEFENSE_POSITIONS if speaker == "defense" else PROSECUTION_POSITIONS
+    seen = set()
+    for item in turn.replies:
+        number = item.prosecution_finding
+        # True must not count as finding 1.
+        if type(number) is not int or number not in targets:
+            raise ValueError("reply targets an unknown prosecution finding.")
+        if number in seen:
+            raise ValueError("combine replies to the same prosecution finding.")
+        seen.add(number)
+        if item.position not in positions:
+            raise ValueError(f"reply position must be one of {positions}.")
+        if not isinstance(item.claim, str) or not isinstance(item.evidence_ids, list) or not all(
+            isinstance(key, str) for key in item.evidence_ids
+        ):
+            raise ValueError("Each reply needs a text claim and a list of evidence IDs.")
+
+    # Use the same non-empty claim and citation checks as the original reports.
+    findings = [Finding(item.claim, item.evidence_ids) for item in turn.replies]
+    validate_report(AgentReport(speaker, findings), evidence)
+    return seen
+
+
+def pending_findings(
+    first: DefenseReply, rebuttal: ProsecutionRebuttal, evidence: Sequence[Evidence]
+) -> set[int]:
+    """Validate the rebuttal and apply the stopping rule without another model call."""
+    positions = {item.prosecution_finding: item.position for item in first.replies}
+    answered = _validate_turn(rebuttal, "prosecution", set(positions), evidence)
+    objections = {number for number, position in positions.items() if position != "agree"}
+    if objections - answered:
+        raise ValueError("Prosecution must answer every objection.")
+
+    # A revision always needs review. A withdrawn point never needs another reply.
+    return {
+        item.prosecution_finding for item in rebuttal.replies
+        if item.position == "revise"
+        or (item.position == "maintain" and item.prosecution_finding in objections)
+    }
+
+
+def validate_final_response(
+    response: DefenseReply, pending: set[int], evidence: Sequence[Evidence]
+) -> None:
+    """The last turn closes every pending thread exactly once."""
+    if _validate_turn(response, "defense", pending, evidence) != pending:
+        raise ValueError("Defense must answer every pending finding.")
 
 
 def validate_mediation(

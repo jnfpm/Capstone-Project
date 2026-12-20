@@ -8,27 +8,58 @@ accounts. A reviewer can only cite facts actually supplied to that reviewer.
 
 The existing draft and revision calls use the selected facts. After both reports,
 the original evidence and any newly retrieved facts are combined by ID.
-The defense reply and mediator receive that combined case. Access it through
+All debate turns and the mediator receive that combined case. Access it through
 `review_case(...).context`, `run_mediated_debate(...).debate.context` or
 `review_alert(...).debate.context`. IDs prove traceability, not factual support.
 
 The service runs a mediated debate by default. Use `mediate=False` for two
 independent investigations only. A successful live investigation uses up to
 six model calls per role before drafting, including the closing response.
-Two drafts and two edits bring the maximum to 16, then one reply and one
-mediation bring it to 18. Chat calls and SDK retries are separate.
+Two drafts and two edits bring the maximum to 16, then two or three debate calls
+and one mediation bring it to at most 20. Chat calls and SDK retries are separate.
 
 Offline scripts that inject a two-argument `text_generator` keep the original
 fixed-packet workflow and do not call investigation providers. To test the
 actual loop offline, see `tests/test_investigation.py`, which simulates provider
 responses and exercises the real tool dispatcher.
 
-## Optional mediated debate
+## Two-round debate (B2)
 
-`orchestrator.run_mediated_debate(context)` runs that same debate and then
-asks the mediator to assess each prosecution finding once. The result keeps
-the debate and mediation separate, so existing callers of `run_debate()` are
-unchanged. This adds one provider call; it does not add another rebuttal round.
+After the independent reports, each turn receives all shared evidence, including
+facts neither report cited. No turn can call investigation tools.
+
+1. **Defense reply** receives both reports and selects relevant Prosecution
+   findings. It can agree, qualify or disagree. Silence never implies agreement.
+2. **Prosecution rebuttal** always follows a valid reply, even after agreement.
+   It sees only the selected findings and their replies. It must answer every
+   objection and may respond to agreements. Each turn has at least one entry.
+3. **Final Defense response** belongs to round two. It sees only pending
+   findings with their original claim, reply and rebuttal. One call covers
+   all pending points. The orchestrator decides which ones need a response.
+
+| Prosecution | Defense agreed | Defense qualified or disagreed |
+|---|---|---|
+| Maintain | Close | Respond |
+| Revise | Respond | Respond |
+| Withdraw | Close | Close |
+
+Each entry keeps the original one-based `prosecution_finding`, a role-specific
+`position`, a short `claim` (aim for 30-70 words) and `evidence_ids`.
+A turn can address each finding at most once.
+
+`run_debate()` preserves both reports and returns `defense_reply`,
+`prosecution_rebuttal` and `defense_response` on `DebateResult`.
+Absent turns are `None`. Both successful paths complete two rounds.
+
+- `no_pending_objections` skips only the final Defense response.
+- `max_rounds_reached` means Defense completed its final response.
+- `error` preserves validated turns, `failed_stage` and `rounds_completed`.
+  An invalid answer is never sent back for correction. Automatic mediation
+  is skipped. Initial report and mediator failures still propagate separately.
+
+`run_mediated_debate()` adds one assessment call after a successful debate.
+The mediator receives all turns and both reports. It assesses every original
+Prosecution finding, including withdrawn and undiscussed points.
 
 The mediator uses only original case evidence to support factual statements.
 It weighs both positions without deciding by majority or forcing agreement.
@@ -106,7 +137,7 @@ this experiment does not measure costs. Google was not live-evaluated here.
 When writing reports, the model cites short labels such as `E1` instead of
 repeating long evidence IDs. Each label belongs to one evidence packet.
 Python restores the original IDs before returning a report and rejects
-unknown labels. The defense reply and mediator use a shared packet, so
+unknown labels. All debate turns and the mediator use a shared packet, so
 their prompts relabel earlier citations to match that packet. The underlying
 facts and the IDs shown to the analyst stay unchanged.
 
@@ -132,8 +163,8 @@ print(result.prosecution)
 print(result.defense)
 ```
 
-The prepared-data service includes the defense reply and mediator assessment by
-default (up to 18 provider calls). Use `mediate=False` to request only the two
+The prepared-data service includes both debate rounds and the mediator assessment by
+default (up to 20 provider calls). Use `mediate=False` to request only the two
 independent reports:
 
 ```python
@@ -142,13 +173,16 @@ from agents.service import review_alert
 result = review_alert(681848)
 print(result.debate.prosecution)
 print(result.debate.defense)
-print(result.defense_reply)
+print(result.debate.defense_reply)
+print(result.debate.prosecution_rebuttal)
+print(result.debate.defense_response)
+print(result.debate.stop_reason)
 print(result.mediation)
 
 independent_result = review_alert(681848, mediate=False)
 ```
 
-The CLI also mediates by default. Add `--no-mediate` to skip the reply and
+The CLI also mediates by default. Add `--no-mediate` to skip the debate and
 mediation. Mediator output is printed but is not saved automatically:
 
 ```bash
@@ -234,16 +268,16 @@ retriever also includes a 2021 consolidated Directive (EU) 2015/849 for the
 
 `agents/reference_cases/show_simulated_debate.py` attaches retrieved passages
 from Directive (EU) 2015/849 Articles 1 and 33 before calling
-`run_debate()`. It supplies the case date to retrieval, so later or not-yet-
+`run_mediated_debate()`. It supplies the case date to retrieval, so later or not-yet-
 generally-applicable sources are excluded. It also notes the jurisdictional
 limit: no national statute or regulated-entity status is supplied. The prosecution,
-defense and reply text is prewritten for demonstration; only the retrieval,
+defense, debate and mediation text is prewritten for demonstration; only the retrieval,
 evidence-ID checks and orchestration are executed. Run it from the repository
 root in the `clear-aml` environment with `python -m agents.reference_cases.show_simulated_debate`.
 No model API calls are made.
 
 To run an automated end-to-end test of the simulated prosecution, defense,
-defense reply and mediator conversation:
+debate and mediator conversation:
 
 ```bash
 python -B -m unittest agents.tests.test_reference_case_debate -v
@@ -252,33 +286,11 @@ python -B -m unittest agents.tests.test_reference_case_debate -v
 The test injects prewritten responses, so it runs the full orchestration without
 calling a model API.
 
-### New debate tests
+### Offline debate checks
 
-Examples of offline `run_debate()` tests in `agents/tests/test_orchestrator.py`:
-
-1. `test_run_debate_keeps_initial_reports_independent_and_replies_after_both`
-   replaces model calls with helpers named `create_prosecution`,
-   `create_defense` and `create_reply`. The prosecution helper records that
-   its report finished first and returns a simulated prosecution report. The
-   defense helper receives only the original case context and returns a
-   simulated independent defense report. The reply helper receives the
-   original context and both completed reports, then returns a simulated
-   defense reply. The test checks the order `prosecution -> defense -> reply`
-   and confirms that all three outputs are returned separately.
-2. `test_run_debate_rejects_reply_to_unknown_prosecution_finding` supplies a
-   reply aimed at a prosecution finding that does not exist. It checks that
-   reply validation rejects the unknown target.
-3. `test_run_debate_does_not_start_reply_if_an_initial_report_fails` simulates
-   a failure while creating the initial defense report. It checks that the
-   error propagates and the reply helper is never called.
-4. `test_run_debate_does_not_return_success_if_reply_generation_fails`
-   simulates a failure while creating the final defense reply. It checks that
-   the error propagates instead of returning a debate with only the two
-   initial reports.
-
-All model calls in these tests are replaced with simulated functions, so they
-do not require provider credentials or incur API usage. The helpers in the
-first test are local test functions; they do not change production behavior.
+Run `python -B -m unittest agents.tests.test_debate -v` to check all nine
+position pairs, selective replies, invalid targets, citations and partial
+failures. The simulated demo checks orchestration, not model reasoning.
 
 ### Integration checkpoint (14 November 2026)
 

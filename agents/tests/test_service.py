@@ -116,15 +116,16 @@ class ReviewAlertTests(unittest.TestCase):
                     }
                 )
             if '"replies": [' in user_prompt:
+                rebuttal = "prosecution-side" in system_prompt
                 evidence_text = user_prompt.split("Original evidence:\n", maxsplit=1)[1]
                 evidence = json.loads(evidence_text)
                 return json.dumps(
                     {
-                        "agent": "defense",
+                        "agent": "prosecution" if rebuttal else "defense",
                         "replies": [
                             {
                                 "prosecution_finding": 1,
-                                "position": "qualify",
+                                "position": "maintain" if rebuttal else "qualify",
                                 "claim": "The evidence leaves an open question.",
                                 "evidence_ids": [evidence[0]["id"]],
                             }
@@ -161,7 +162,9 @@ class ReviewAlertTests(unittest.TestCase):
         self.assertEqual(result.reasons, ("cross_border=1",))
         self.assertEqual(result.debate.prosecution.agent, "prosecution")
         self.assertEqual(result.debate.defense.agent, "defense")
-        self.assertEqual(len(observed["prompts"]), 6)
+        self.assertEqual(len(observed["prompts"]), 8)
+        self.assertEqual(result.debate.rounds_completed, 2)
+        self.assertEqual(result.debate.defense_response.agent, "defense")
         self.assertEqual(result.defense_reply.agent, "defense")
         self.assertEqual(result.mediation.agent, "mediator")
         self.assertEqual(result.mediation.findings[0].outcome, "inconclusive")

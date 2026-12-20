@@ -109,7 +109,19 @@ def _simulated_generator(context: CaseContext, legal_ids: dict[str, str]):  # Cr
                     ],  # Finish the mediation findings.
                 }  # Finish the mediation object.
             )  # Serialize the simulated mediation.
-        if "bounded AML debate round" in system_prompt:  # Detect the single later defense reply.
+        if "responding to Defense" in system_prompt or "giving the final response" in system_prompt:
+            # Exercise the full second round with the same original facts.
+            rebuttal = "responding to Defense" in system_prompt
+            claim = (
+                "I narrow the concern to the timing. The records do not establish criminal origin."
+                if rebuttal else "I agree that the timing warrants checking the purpose of the transfers."
+            )
+            return json.dumps({
+                "agent": "prosecution" if rebuttal else "defense",
+                "replies": [{"prosecution_finding": 1, "position": "revise" if rebuttal else "agree",
+                             "claim": claim, "evidence_ids": transaction_ids}],
+            })
+        if "bounded AML debate round" in system_prompt:
             reply_ids = [*transaction_ids, legal_ids["historical_reporting"], legal_ids["historical_definition"], legal_ids["scope"]]  # Cite facts, case-date law and temporal scope.
             return json.dumps(  # Return one schema-valid simulated defense reply.
                 {  # Start the reply object.
@@ -165,7 +177,7 @@ def main() -> None:  # Run and print the offline legally contextualized example.
     print("SIMULATED LEGAL DEBATE — PREWRITTEN RESPONSES; NO MODEL API CALLS")  # Clearly label the output as illustrative.
     print(f"Case date: {REFERENCE_CASE_DATE.isoformat()}; sources after this date are excluded.")  # State the date boundary before the reports.
     print("Both initial reviewers and the later reply received the same transaction and legal evidence.")  # State how law entered the debate.
-    print("Simulated text-generator calls: 6")  # Show the mocked draft, revision, reply, and mediation calls.
+    print("Simulated text-generator calls: 8")  # Show the mocked draft, revision, reply, and mediation calls.
     print("\n=== LEGAL PASSAGES SUPPLIED TO THE DEBATE ===")  # Show the source material the roles received.
     for passage in passages:  # Visit each retrieved statute passage.
         print(f"\n{passage.title} — {passage.article}")  # Show its official title and section.
@@ -174,14 +186,16 @@ def main() -> None:  # Run and print the offline legally contextualized example.
     print("\nCASE SCOPE: No national statute or regulated-entity status is supplied; do not make a criminal-law finding.")  # State the remaining jurisdictional limit.
     _print_findings("PROSECUTION", result.debate.prosecution.findings, evidence_by_id)  # Print prosecution's simulated argument and citations.
     _print_findings("INDEPENDENT DEFENSE", result.debate.defense.findings, evidence_by_id)  # Print the independent defense argument and citations.
-    print("\n=== DEFENSE REPLY ===")  # Mark the later response to prosecution.
-    for reply in result.debate.defense_reply.replies:  # Visit each reply item.
-        print(f"\nResponse to prosecution finding {reply.prosecution_finding} ({reply.position})")  # Show the target and stance.
-        print(reply.claim)  # Show the simulated legal response.
-        print("Cited sources:")  # Label the response citations.
-        for evidence_id in reply.evidence_ids:  # Resolve each reply citation against the case evidence.
-            item = evidence_by_id[evidence_id]  # Get the validated source item.
-            print(f"- {item.reference}: {item.description}")  # Show the exact cited passage or transaction fact.
+    for name in ("defense_reply", "prosecution_rebuttal", "defense_response"):
+        turn = getattr(result.debate, name)
+        if turn:
+            print(f"\n=== {name.replace('_', ' ').upper()} ===")
+            for reply in turn.replies:
+                print(f"Finding {reply.prosecution_finding} ({reply.position}): {reply.claim}")
+                print("Citations:", ", ".join(reply.evidence_ids))
+    print("Stop reason:", result.debate.stop_reason)
+    if result.mediation is None:
+        raise SystemExit(f"Incomplete debate at {result.debate.failed_stage}")
     print("\n=== MEDIATOR ASSESSMENT ===")  # Mark the final comparison of both sides against evidence.
     for finding in result.mediation.findings:  # Visit every prosecution finding assessed by the mediator.
         print(f"\nAssessment of prosecution finding {finding.prosecution_finding} ({finding.outcome})")  # Show target and outcome.

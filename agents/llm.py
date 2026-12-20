@@ -10,6 +10,8 @@ from agents.contracts import (
     MEDIATION_JSON_SCHEMA,
     REPORT_JSON_SCHEMA,
     REPLY_JSON_SCHEMA,
+    REBUTTAL_JSON_SCHEMA,
+    ProsecutionRebuttal,
     AgentName,
     AgentReport,
     Evidence,
@@ -28,6 +30,9 @@ from agents.prompts import (
     SYSTEM_PROMPTS,
     DEFENSE_REPLY_SYSTEM_PROMPT,
     build_mediator_prompt,
+    build_followup_prompt,
+    REBUTTAL_SYSTEM_PROMPT,
+    FINAL_DEFENSE_SYSTEM_PROMPT,
     build_defense_reply_prompt,
     build_revision_prompt,
     build_user_prompt,
@@ -57,10 +62,10 @@ class _Citations:
             # Keep the original format for scripts that supply their own answers.
             self.json = json.dumps([asdict(item) for item in evidence], ensure_ascii=False)
 
-    def for_prompt(self, report: AgentReport | DefenseReply):
+    def for_prompt(self, report: AgentReport | DefenseReply | ProsecutionRebuttal):
         # The reply and mediator use a new, shared packet. Relabel the
         # previous arguments to match it, without changing the saved reports.
-        if isinstance(report, DefenseReply):
+        if isinstance(report, (DefenseReply, ProsecutionRebuttal)):
             return replace(report, replies=self._translate(report.replies, self.encode))
         return replace(report, findings=self._translate(report.findings, self.encode))
 
@@ -251,21 +256,38 @@ def generate_defense_reply(
     prompt = build_defense_reply_prompt(
         citations.for_prompt(prosecution), citations.for_prompt(defense), citations.json
     )
-    # Keep the two-argument fake-generator interface used by offline tests.
+    reply = _generate_turn("defense", DEFENSE_REPLY_SYSTEM_PROMPT, prompt, citations, text_generator)
+    validate_reply(reply, prosecution, evidence)
+    return reply
+
+
+def generate_followup(evidence, prosecution, first, *, rebuttal=None, pending=None, text_generator=None):
+    """Only the final defense turn receives a rebuttal and a list of pending points."""
+    citations = _Citations(evidence, compact=text_generator is None)
+    prompt = build_followup_prompt(
+        citations.for_prompt(prosecution), citations.for_prompt(first), citations.json,
+        rebuttal=citations.for_prompt(rebuttal) if rebuttal else None, pending=pending,
+    )
+    if rebuttal is None:
+        return _generate_turn("prosecution", REBUTTAL_SYSTEM_PROMPT, prompt, citations, text_generator)
+    return _generate_turn("defense", FINAL_DEFENSE_SYSTEM_PROMPT, prompt, citations, text_generator)
+
+
+def _generate_turn(speaker, system, prompt, citations, text_generator):
+    """One generation per turn. Restore case IDs before returning to the orchestrator."""
+    schema = REBUTTAL_JSON_SCHEMA if speaker == "prosecution" else REPLY_JSON_SCHEMA
     if text_generator is not None:
-        response = text_generator(DEFENSE_REPLY_SYSTEM_PROMPT, prompt)
+        response = text_generator(system, prompt)
     else:
-        response = _generate_text(
-            DEFENSE_REPLY_SYSTEM_PROMPT, prompt, json_schema=REPLY_JSON_SCHEMA
-        )
+        response = _generate_text(system, prompt, json_schema=schema)
     try:
         payload = json.loads(response)
     except json.JSONDecodeError as error:
-        raise ValueError("The defense reply was not valid JSON.") from error
+        raise ValueError("The debate reply was not valid JSON.") from error
     if not isinstance(payload, dict) or set(payload) != {"agent", "replies"}:
-        raise ValueError("The defense reply must contain agent and replies.")
-    if payload["agent"] != "defense" or not isinstance(payload["replies"], list):
-        raise ValueError("The defense reply requires agent='defense' and a replies list.")
+        raise ValueError("The debate reply must contain agent and replies.")
+    if payload["agent"] != speaker or not isinstance(payload["replies"], list):
+        raise ValueError(f"The reply requires agent='{speaker}' and a replies list.")
     replies = []
     for item in payload["replies"]:
         if not isinstance(item, dict) or set(item) != {
@@ -279,10 +301,8 @@ def generate_defense_reply(
         ):
             raise ValueError("Reply evidence_ids must be a list of strings.")
         replies.append(ReplyFinding(**item))
-    reply = DefenseReply(agent="defense", replies=citations.restore(replies))
-    # This validates structure and references. Human review still checks meaning.
-    validate_reply(reply, prosecution, evidence)
-    return reply
+    turn = ProsecutionRebuttal if speaker == "prosecution" else DefenseReply
+    return turn(agent=speaker, replies=citations.restore(replies))
 
 
 def generate_mediator_resolution(
@@ -291,6 +311,9 @@ def generate_mediator_resolution(
     defense: AgentReport,
     reply: DefenseReply,
     *,
+    rebuttal: ProsecutionRebuttal | None = None,
+    response: DefenseReply | None = None,
+    stop_reason: str | None = None,
     text_generator: TextGenerator | None = None,
 ) -> MediatorResolution:
     """Assess every prosecution finding against both positions and original evidence."""
@@ -301,7 +324,10 @@ def generate_mediator_resolution(
     citations = _Citations(evidence, compact=text_generator is None)
     prompt = build_mediator_prompt(
         citations.for_prompt(prosecution), citations.for_prompt(defense),
-        citations.for_prompt(reply), citations.json
+        citations.for_prompt(reply), citations.json,
+        citations.for_prompt(rebuttal) if rebuttal else None,
+        citations.for_prompt(response) if response else None,
+        stop_reason,
     )
     if text_generator is not None:
         response = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)

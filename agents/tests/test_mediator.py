@@ -24,7 +24,7 @@ from agents.contracts import (
 )
 from agents.llm import generate_mediator_resolution
 from agents.orchestrator import (
-    SingleRoundDebateResult,
+    DebateResult,
     run_mediated_debate,
 )
 
@@ -169,8 +169,8 @@ class MediatorTests(unittest.TestCase):
         self.assertIn("Original evidence:", captured["user"])
 
     def test_mediated_entrypoint_keeps_debate_and_resolution_separate(self):
-        debate = SingleRoundDebateResult(
-            self.prosecution, self.defense, self.reply
+        debate = DebateResult(
+            self.prosecution, self.defense, defense_reply=self.reply
         )
         context = CaseContext(alert_id="case-1", evidence=tuple(self.evidence))
 

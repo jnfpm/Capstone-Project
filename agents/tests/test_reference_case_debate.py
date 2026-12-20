@@ -19,12 +19,18 @@ class ReferenceCaseDebateTests(unittest.TestCase):
         calls = []
 
         def recording_generator(system_prompt, user_prompt):
-            calls.append(system_prompt)
+            calls.append(user_prompt)
             return simulated_generator(system_prompt, user_prompt)
 
         result = run_mediated_debate(context, text_generator=recording_generator)
 
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 8)
+        self.assertIn(result.debate.prosecution_rebuttal.replies[0].claim, calls[-1])
+        self.assertIn(result.debate.defense_response.replies[0].claim, calls[-1])
+        self.assertIn("Debate stop reason: max_rounds_reached", calls[-1])
+        self.assertEqual(result.debate.stop_reason, "max_rounds_reached")
+        self.assertEqual(result.debate.prosecution_rebuttal.replies[0].position, "revise")
+        self.assertEqual(result.debate.defense_response.replies[0].position, "agree")
         self.assertEqual(len(result.debate.prosecution.findings), 1)
         self.assertEqual(len(result.debate.defense.findings), 1)
         self.assertEqual(len(result.debate.defense_reply.replies), 1)
