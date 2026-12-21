@@ -292,27 +292,28 @@ Run `python -B -m unittest agents.tests.test_debate -v` to check all nine
 position pairs, selective replies, invalid targets, citations and partial
 failures. The simulated demo checks orchestration, not model reasoning.
 
-### Integration checkpoint (14 November 2026)
+### IBM alert integration
 
-The six prepared parquet files are not present in this checkout. They must come
-from the new preprocessing notebook; the old `alerts_model` files are not a
-substitute. `aml/models/test_scores.parquet` contains evaluation results, not
-the complete feature and history input required by this service.
+The review service uses the local preprocessing and modelling outputs described
+above. On a new checkout, check that the six feature and metadata files, joined
+history and saved model come from compatible runs. The CLI can list alerts
+from `aml/models/test_scores.parquet` alone, but reviewing one also requires
+the features and model. Check the history coverage note before interpreting
+an empty history.
+
+Use the scikit-learn version used to train the saved model. An earlier check
+loaded a 1.5.2 estimator with 1.9.1. A successful load does not guarantee
+identical predictions. When changing versions, compare a day's scores with
+the modelling notebook.
 
 Offline tests use small parquet files and simulated reports. They check daily
 scoring, row alignment, duplicate IDs, eligibility and exclusion of training
 labels from prompts. They do not measure real report quality.
 
-The saved model was successfully loaded locally, but scikit-learn reported a
-version mismatch: saved estimator 1.5.2, installed 1.9.1. Loading alone does not
-prove equivalent predictions. Reproduce the training environment with the
-modelling author before validating real scores; the dependency lists are not
-a fully pinned environment. No notebook retraining or live API run was done
-for this integration.
-
-Next: obtain the six parquet files, align library versions, verify one complete
-eligible day's scores against the notebook, and connect account history with
-a cutoff at the alert timestamp. Only then evaluate a real case with both agents.
+For manual review without the Mediator, see
+[Run a debate](evaluation/evaluation_criteria.md#run-a-debate).
+IBM validation alerts 3654766 and 3724563 were reviewed in Langfuse before
+the latest debate prompt changes. Those runs do not evaluate the revised prompts.
 
 ## Historical evaluation records (fixed evidence workflow)
 

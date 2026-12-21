@@ -7,7 +7,9 @@ From the repository root:
 
 The first command lists eligible alerts from the saved test scores. The second
 re-scores that alert with the saved bundle, retrieves its source transactions,
-and sends the evidence through both reviewers, one defense reply and the mediator.
+and generates two independent reports. Defense replies first, then Prosecution
+responds. Defense replies again only if points remain open. The mediator
+assesses the case only when the debate finishes without errors.
 Use --no-mediate to request only the two independent reviews.
 """
 

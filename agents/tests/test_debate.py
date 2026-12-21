@@ -103,6 +103,12 @@ class DebateTests(unittest.TestCase):
                 self.assertIsNone(result.prosecution_rebuttal)
                 self.assertEqual(generate.call_count, 2)
 
+    def test_unexpected_code_error_is_visible(self):
+        # A bug in our code should not look like a rejected model response.
+        generate = Mock(side_effect=AttributeError("missing attribute"))
+        with self.assertRaises(AttributeError):
+            run_debate(self.context, text_generator=generate)
+
     @patch("agents.orchestrator.create_mediator_resolution")
     def test_failed_final_turn_preserves_valid_work_without_mediation(self, mediate):
         for bad in (RuntimeError("provider unavailable"), turn("defense", (1, "agree")),
