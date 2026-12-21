@@ -31,20 +31,22 @@ ALERT_CARD_CSS = f"""
 
 .alert-card {{
     display: grid;
-    grid-template-columns: 4px 1.3fr 2.4fr 1.3fr 0.8fr 0.9fr 1rem;
+    grid-template-columns: 5px 1.3fr 2.4fr 1.3fr 0.8fr 0.9fr 1.7rem;
     align-items: center;
     column-gap: 1.25rem;
-    padding: 0.9rem 1.25rem 0.9rem 0;
-    background: {PANEL};
+    padding: 0.95rem 1.25rem 0.95rem 0;
+    background: linear-gradient(90deg, {PANEL} 70%, {LAVENDER_TINT} 100%);
     border: 1px solid {BORDER};
-    border-radius: 8px;
+    border-radius: 12px;
     color: {CHARCOAL};
-    transition: border-color 120ms, box-shadow 120ms, transform 120ms;
+    /* Resting depth: a soft violet-tinted shadow lifts every card off the cream page. */
+    box-shadow: 0 1px 2px rgba(43, 46, 53, 0.06), 0 3px 10px rgba(107, 63, 222, 0.07);
+    transition: border-color 140ms, box-shadow 140ms, transform 140ms;
 }}
 [class*="st-key-alert_card_"]:hover .alert-card {{
     border-color: {LAVENDER};
-    box-shadow: 0 4px 14px rgba(43, 46, 53, 0.08);
-    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgba(43, 46, 53, 0.06), 0 10px 24px rgba(107, 63, 222, 0.16);
+    transform: translateY(-2px);
 }}
 [class*="st-key-alert_card_"]:focus-within .alert-card {{
     outline: 2px solid {VIOLET};
@@ -52,7 +54,7 @@ ALERT_CARD_CSS = f"""
 }}
 
 /* Coloured bar on the left edge: the risk level at a glance. */
-.alert-card .ac-accent {{ align-self: stretch; margin: -0.9rem 0; border-radius: 8px 0 0 8px; }}
+.alert-card .ac-accent {{ align-self: stretch; margin: -0.95rem 0; border-radius: 12px 0 0 12px; }}
 
 .alert-card .ac-label {{
     display: block;
@@ -77,8 +79,13 @@ ALERT_CARD_CSS = f"""
 
 .alert-card .ac-score-row {{ display: flex; align-items: center; gap: 0.6rem; }}
 .alert-card .ac-score-value {{ font-weight: 600; font-variant-numeric: tabular-nums; }}
-.alert-card .ac-bar {{ flex: 1; max-width: 90px; height: 6px; border-radius: 3px; background: #EEECF2; overflow: hidden; }}
-.alert-card .ac-bar span {{ display: block; height: 100%; border-radius: 3px; }}
+.alert-card .ac-bar {{ flex: 1; max-width: 90px; height: 6px; border-radius: 3px; background: {LAVENDER_TINT}; overflow: hidden; }}
+.alert-card .ac-bar span {{
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: linear-gradient(90deg, {LAVENDER}, {VIOLET});
+}}
 
 .alert-card .ac-badge {{
     display: inline-block;
@@ -88,8 +95,19 @@ ALERT_CARD_CSS = f"""
     font-weight: 500;
     white-space: nowrap;
 }}
-.alert-card .ac-chevron {{ color: {SECONDARY_TEXT}; font-size: 1.3rem; line-height: 1; }}
-[class*="st-key-alert_card_"]:hover .ac-chevron {{ color: {VIOLET}; }}
+.alert-card .ac-chevron {{
+    display: grid;
+    place-items: center;
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 50%;
+    background: {LAVENDER_TINT};
+    color: {VIOLET};
+    font-size: 1.2rem;
+    line-height: 1;
+    transition: background 140ms, color 140ms;
+}}
+[class*="st-key-alert_card_"]:hover .ac-chevron {{ background: {VIOLET}; color: {PANEL}; }}
 
 /* An invisible button covers the whole card, so the card itself is clickable. */
 [class*="st-key-open_alert_"] {{
@@ -108,6 +126,70 @@ ALERT_CARD_CSS = f"""
 }}
 </style>
 """
+
+
+SUMMARY_TILE_CSS = f"""
+<style>
+.summary-tiles {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 1.1rem;
+    margin: 0.9rem 0 1.3rem;
+}}
+/* A clean card held by a small violet pin: it reads as pinned to the board. */
+.summary-tile {{
+    position: relative;
+    background: {PANEL};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+    padding: 1.05rem 1.2rem 0.9rem;
+    box-shadow: 0 1px 2px rgba(43, 46, 53, 0.05), 0 8px 20px rgba(107, 63, 222, 0.09);
+}}
+.summary-tile::before {{
+    content: "";
+    position: absolute;
+    top: -6px;
+    left: 50%;
+    width: 12px;
+    height: 12px;
+    transform: translateX(-50%);
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, {LAVENDER} 0%, {VIOLET} 65%);
+    box-shadow: 0 2px 4px rgba(43, 46, 53, 0.3);
+}}
+.summary-tile .sum-label {{
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: {SECONDARY_TEXT};
+}}
+.summary-tile .sum-label i {{ width: 8px; height: 8px; border-radius: 50%; }}
+.summary-tile .sum-value {{
+    font-size: 2rem;
+    font-weight: 650;
+    line-height: 1.15;
+    margin-top: 0.25rem;
+    color: {CHARCOAL};
+    font-variant-numeric: tabular-nums;
+}}
+.summary-tile .sum-note {{ font-size: 0.78rem; color: {SECONDARY_TEXT}; }}
+</style>
+"""
+
+
+def summary_tiles(tiles: list[tuple[str, int, str, str]]) -> None:
+    """The headline counts as pinned cards: (label, count, short note, meaning colour)."""
+    cards = "".join(
+        f'<div class="summary-tile"><div class="sum-label"><i style="background:{color}"></i>'
+        f'{escape(label)}</div><div class="sum-value">{count:,}</div>'
+        f'<div class="sum-note">{escape(note)}</div></div>'
+        for label, count, note, color in tiles
+    )
+    st.html(SUMMARY_TILE_CSS + f'<div class="summary-tiles">{cards}</div>')
 
 
 def inject_alert_card_css() -> None:
@@ -144,7 +226,7 @@ def alert_card(alert: pd.Series) -> bool:
         <span class="ac-label">Risk score</span>
         <div class="ac-score-row">
           <span class="ac-score-value">{score:.2f}</span>
-          <span class="ac-bar"><span style="width:{score * 100:.0f}%;background:{CHARCOAL}"></span></span>
+          <span class="ac-bar"><span style="width:{score * 100:.0f}%"></span></span>
         </div>
       </div>
       <div>{_badge(alert["risk"], RISK_STYLES[alert["risk"]])}</div>

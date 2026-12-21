@@ -6,7 +6,13 @@ import math
 
 import streamlit as st
 from alerts_data import REVIEW_STATUSES, RISK_LEVELS, load_alerts, load_statuses
-from components import alert_card, inject_alert_card_css
+from components import (
+    RISK_STYLES,
+    STATUS_STYLES,
+    alert_card,
+    inject_alert_card_css,
+    summary_tiles,
+)
 
 from agents.store import STORE_ERRORS
 
@@ -63,11 +69,18 @@ def active_filter_count() -> int:
 st.title("Alerts")
 st.caption("Transactions flagged by the model for review. Open an alert to see its case.")
 
-summary = st.columns(4)
-summary[0].metric("Open alerts", f"{(alerts['status'] != 'Closed').sum():,}", border=True)
-summary[1].metric("High risk", f"{(alerts['risk'] == 'High').sum():,}", border=True)
-summary[2].metric("Pending review", f"{(alerts['status'] == 'Pending').sum():,}", border=True)
-summary[3].metric("Escalated", f"{(alerts['status'] == 'Escalated').sum():,}", border=True)
+total = len(alerts)
+high = int((alerts["risk"] == "High").sum())
+high_share = f"{high / total:.0%} of all alerts" if total else ""
+open_count = int((alerts["status"] != "Closed").sum())
+pending = int((alerts["status"] == "Pending").sum())
+escalated = int((alerts["status"] == "Escalated").sum())
+summary_tiles([
+    ("Open alerts", open_count, f"of {total:,} flagged", STATUS_STYLES["In review"][0]),
+    ("High risk", high, high_share, RISK_STYLES["High"][0]),
+    ("Pending review", pending, "awaiting a decision", STATUS_STYLES["Pending"][0]),
+    ("Escalated", escalated, "sent for investigation", STATUS_STYLES["Escalated"][0]),
+])
 
 # --- Toolbar: filters, sorting, page size --------------------------------------
 with st.container(horizontal=True, vertical_alignment="bottom"):
