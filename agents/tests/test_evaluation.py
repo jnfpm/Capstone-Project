@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from agents import service, tracing
 from agents.evaluation import run_evaluation as runner
@@ -106,7 +106,7 @@ class EvaluationTests(unittest.TestCase):
                 for role in ("prosecution", "defense")
             ]
             self.assertEqual(main(), 0)
-            build.assert_called_once_with(3391195)
+            build.assert_called_once_with(3391195, store=ANY)
             self.assertEqual(request.call_args.args[0], "evaluation-ibm-val-3391195")
             self.assertEqual([call.args for call in review.call_args_list],
                              [(context, "prosecution"), (context, "defense")])

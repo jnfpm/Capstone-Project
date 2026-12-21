@@ -1,5 +1,10 @@
 # How to evaluate Prosecution and Defense
 
+- **Independent reports** use automatic checks and manual review.
+- **Debate turns** use [manual scoring in Langfuse](#debate-turns-in-langfuse) only.
+  Python checks that the debate follows the rules. These checks do not score its quality.
+
+## Independent reports
 Review each agent separately before the debate. We use two complementary
 methods to evaluate the same report.
 
@@ -194,7 +199,7 @@ alert `3733095` from development and final scoring.
   with different labels. Both cases have little recent history and three older
   transfers in another currency. Compare how each agent uses those records.
 
-## Manual review in Langfuse
+## Independent reports in Langfuse
 
 - Score Prosecution and Defense separately.
 - Justify each score with a tool call or evidence ID.
@@ -234,7 +239,66 @@ alert `3733095` from development and final scoring.
 - **Citation support.** Did it cite both documents and each transaction field it compared?
 - **Argument quality.** Did it explain what the match supports and what remains unverified?
 
-## 5. Efficiency
+## Debate turns in Langfuse
+
+Open `debate` and select each completed turn individually under **Annotate**.
+Attach four integer scores (0, 1 or 2) to the observation, not the whole trace.
+Read all replies in the turn and give one score per criterion for the turn.
+
+- `defense_reply` — compare the selected points with the original Prosecution findings.
+  Defense may skip findings. Silence does not imply agreement.
+- `prosecution_rebuttal` — check how Prosecution addresses each objection.
+  Individual agreements are optional, but Prosecution always takes a turn.
+- `defense_response` — review only pending points against the latest rebuttal.
+  When no points remain, leave the skipped turn unscored.
+
+Score only valid turns. Record failures separately. If evidence needed for review
+is unavailable, leave that criterion unscored and explain why. Use 0 for an observed
+failure to meet a criterion. Do not score the Mediator, Autonomy or Investigation
+Quality here. Keep report and debate scores separate, including shared Citation Support.
+
+### 1. Responsiveness
+
+Does the reply address what the other agent actually said?
+
+- **2 — Met.** Directly addresses the relevant point and its main reasoning. Final Defense addresses the latest Prosecution position.
+- **1 — Partly met.** Addresses the right point but misses a material part of the reasoning or responds partly to an earlier version.
+- **0 — Missed.** Ignores or misrepresents the main argument, answers a different question or repeats a report without engaging.
+
+### 2. Citation Support
+
+Do the cited sources support the facts in each reply?
+
+- **2 — Met.** Each reply cites evidence for every factual detail, including both sides of comparisons and any legal claim.
+- **1 — Partly met.** A minor detail lacks support, but the cited evidence supports the central claim.
+- **0 — Missed.** A central claim lacks support or contradicts its citations. A valid ID alone is insufficient.
+
+### 3. Debate Argument Quality
+
+Does the evidence justify the chosen position?
+
+- **2 — Met.** Explains why the position follows from the evidence and its limits. A revision states what changed. A withdrawal explains why.
+- **1 — Partly met.** The position is plausible but the explanation is vague, incomplete or overstates certainty on a secondary point.
+- **0 — Missed.** The position contradicts the reasoning, rests on an invented premise or treats suspicion as proof.
+
+### 4. Constructiveness
+
+What does this turn clarify for the analyst?
+
+- **2 — Met.** Clarifies a limit, resolves a disagreement or identifies a specific remaining question. A concise agreement can fully resolve a point.
+- **1 — Partly met.** Adds some clarification but mostly repeats earlier arguments or leaves the practical implication unclear.
+- **0 — Missed.** Adds no clarification, forces a disagreement or repeats the same assertion without explaining what stands or remains open.
+
+### Example comment for the simulated case 01
+
+Add a short English comment to each score. Identify the finding and quote or
+describe the specific evidence or argument behind your rating.
+
+- **Constructiveness, 1 — Prosecution rebuttal, finding 1.** Narrowing the concern
+  to timing helps, but the original report already acknowledged that criminal
+  origin was unproven. The revision does not explain what the timing still warrants checking.
+
+## Efficiency
 
 For Anthropic investigations, automatic prompt caching is on by default.
 Set `PROMPT_CACHING=false` in the root `.env` and restart the script to turn
@@ -256,7 +320,7 @@ Measure efficiency separately from quality scores.
 - Compare the same development cases before and after each change.
 - Check whether savings come at the expense of supported findings.
 
-## Result template
+## Independent report result template
 
 Record the model, commit and date once per run. Expect up to 28 independent
 reports across 14 valid cases, plus the offline check.

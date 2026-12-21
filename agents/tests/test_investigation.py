@@ -150,14 +150,15 @@ class InvestigationTests(unittest.TestCase):
                         ],
                     }
                 )
-            if len(prompts) == 5:
+            if 5 <= len(prompts) <= 7:
+                rebuttal = len(prompts) == 6
                 return json.dumps(
                     {
-                        "agent": "defense",
+                        "agent": "prosecution" if rebuttal else "defense",
                         "replies": [
                             {
                                 "prosecution_finding": 1,
-                                "position": "qualify",
+                                "position": "revise" if rebuttal else "qualify",
                                 "claim": "Check",
                                 "evidence_ids": ids,
                             }
@@ -190,10 +191,12 @@ class InvestigationTests(unittest.TestCase):
             result = run_mediated_debate(case)
             for call in client.return_value.messages.create.call_args_list:
                 self.assertEqual(call.kwargs["cache_control"]["ttl"], "5m")
-        self.assertEqual(prompts, [True, True, False, False, True, True])
+        self.assertEqual(prompts, [True, True, False, False, True, True, True, True])
         self.assertEqual(result.debate.prosecution.findings[0].evidence_ids, [self.extra.id])
         self.assertEqual(result.debate.defense.findings[0].evidence_ids, [initial.id])
         self.assertEqual(result.debate.defense_reply.replies[0].evidence_ids, [self.extra.id])
+        self.assertEqual(result.debate.prosecution_rebuttal.replies[0].evidence_ids, [self.extra.id])
+        self.assertEqual(result.debate.defense_response.replies[0].evidence_ids, [self.extra.id])
         self.assertEqual(result.mediation.findings[0].evidence_ids, [self.extra.id])
         self.assertIn(self.extra, result.debate.context.evidence)
         self.assertNotIn(self.extra, case.evidence)

@@ -1,4 +1,4 @@
-"""Create an independent defense report or one later reply to prosecution."""
+"""Create an independent defense report or the opening debate reply."""
 
 from agents.case_context import CaseContext
 from agents.contracts import AgentReport, DefenseReply

@@ -4,8 +4,6 @@ import json
 from dataclasses import replace
 from datetime import datetime
 
-import duckdb
-
 from agents import config
 from agents.case_context import CaseContext, compact_records
 from agents.chat_agent import ChatTool, ToolExecutionError, run_tool_loop

@@ -66,3 +66,13 @@ def test_a_changed_decision_is_appended_and_the_newest_is_current(mongo):
 
     assert latest_decision(1, mongo).decision == "escalate"
     assert mongo.decisions.count_documents({"row_id": 1}) == 2  # the audit trail stays
+
+
+def test_the_alert_list_gets_each_alerts_newest_decision_in_one_read(mongo):
+    assert mongo.current_decisions() == {}
+
+    record_decision(1, "needs_more_info", "", mongo)
+    record_decision(1, "escalate", "", mongo)
+    record_decision(2, "dismiss", "", mongo)
+
+    assert mongo.current_decisions() == {1: "escalate", 2: "dismiss"}

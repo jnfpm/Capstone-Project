@@ -20,6 +20,7 @@ from agents import config, defense, prosecution, service, tracing
 from agents.contracts import validate_report
 from agents.investigation_tools import Investigation
 from agents.reference_cases import CASE_NAMES, build_reference_context
+from agents.store import make_store
 
 CASES = {name[:2]: name for name in CASE_NAMES}
 # Keep only row IDs here. The expected answers belong to the reviewers.
@@ -33,7 +34,7 @@ def prepare_ibm(row_id, split):
     actual, _ = service._find_alert(row_id, service.DEFAULT_FEATURES_DIR)
     if actual != split:
         raise ValueError(f"{row_id} belongs to {actual}, expected {split}.")
-    context = service.build_alert_case(row_id).context
+    context = service.build_alert_case(row_id, store=make_store()).context
     # Missing source data would make an empty history look like a model decision.
     if context.older_history is None:
         raise ValueError(f"History source unavailable for IBM alert {row_id}.")
