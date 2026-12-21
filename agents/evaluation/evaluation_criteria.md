@@ -5,6 +5,8 @@
   Python checks that the debate follows the rules. These checks do not score its quality.
 
 ## Independent reports
+Review each agent separately before the debate. We use two complementary
+methods to evaluate the same report.
 
 - **Automatic checks (Python).** The script checks selected facts and actions
   against the expectations for that case. A score of 6/7 means six of seven
