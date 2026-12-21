@@ -16,6 +16,7 @@ if __package__ in (None, ""):
 
 from agents.contracts import AgentReport
 from agents.orchestrator import DebateResult
+from agents.store import ParquetStore
 from agents.service import (
     AML_ROOT, DEFAULT_FEATURES_DIR, DEFAULT_MODEL_PATH, _load_day, review_alert,
 )
@@ -151,6 +152,7 @@ class ReviewAlertTests(unittest.TestCase):
                 11,
                 features_dir=self.features_dir,
                 model_path=self.model_path,
+                store=ParquetStore(files=()),  # unused: the history is supplied or never reached
                 related_transactions=(),
                 text_generator=fake_text_generator,
             )
@@ -202,6 +204,7 @@ class ReviewAlertTests(unittest.TestCase):
                 11,
                 features_dir=self.features_dir,
                 model_path=self.model_path,
+                store=ParquetStore(files=()),  # unused: the history is supplied or never reached
                 related_transactions=(),
                 mediate=False,
             )
@@ -214,7 +217,7 @@ class ReviewAlertTests(unittest.TestCase):
     def test_defaults_use_the_new_pipeline(self):
         # A new review must not silently fall back to the old preprocessing files.
         self.assertEqual(AML_ROOT.name, "aml")
-        self.assertEqual(DEFAULT_FEATURES_DIR, AML_ROOT / "data/processed/preprocessed")
+        self.assertEqual(DEFAULT_FEATURES_DIR, AML_ROOT / "serving")
         self.assertEqual(DEFAULT_MODEL_PATH, AML_ROOT / "models/txn_scorer.joblib")
 
     def test_aligns_shuffled_features_with_metadata(self):
@@ -273,6 +276,7 @@ class ReviewAlertTests(unittest.TestCase):
                     11,
                     features_dir=self.features_dir,
                     model_path=self.model_path,
+                store=ParquetStore(files=()),  # unused: the history is supplied or never reached
                     text_generator=lambda system, user: "",
                 )
 

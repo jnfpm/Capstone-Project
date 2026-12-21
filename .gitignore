@@ -11,3 +11,6 @@ __pycache__/
 
 # PDFs
 *.pdf
+
+# macOS Finder
+.DS_Store

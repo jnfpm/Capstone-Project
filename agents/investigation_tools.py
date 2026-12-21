@@ -12,6 +12,7 @@ from agents.chat_agent import ChatTool, ToolExecutionError, run_tool_loop
 from agents.contracts import AgentName, Evidence
 from agents.prompts import investigation_prompt
 from agents.regulation_retriever import retrieve_regulations
+from agents.store import STORE_ERRORS
 
 
 def merge_evidence(*groups):
@@ -106,7 +107,7 @@ class Investigation:
         if key not in self.cache:
             try:
                 self.cache[key] = self._lookup(*key)
-            except (OSError, LookupError, ValueError, duckdb.Error) as error:
+            except (*STORE_ERRORS, LookupError, ValueError) as error:
                 raise ToolExecutionError("Source unavailable or invalid for this case.") from error
         items, note = self.cache[key]
         merge_evidence(self.context.evidence, items)

@@ -5,7 +5,7 @@ From the repository root:
     python aml/run_agent_review.py --row-id 123456
     python aml/run_agent_review.py --row-id 123456 --no-mediate
 
-The first command lists eligible alerts from the saved test scores. The second
+The first command lists eligible alerts from the saved test alerts. The second
 re-scores that alert with the saved bundle, retrieves its source transactions,
 and sends the evidence through both reviewers, one defense reply and the mediator.
 Use --no-mediate to request only the two independent reviews.
@@ -25,37 +25,25 @@ AML_ROOT = PROJECT_ROOT / "aml"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-SCORES_PATH = AML_ROOT / "models" / "test_scores.parquet"
+ALERTS_PATH = AML_ROOT / "serving" / "alerts.parquet"  # test alerts, without labels
 
 
 def list_alerts(limit: int) -> None:
     """Print model-generated test alerts without showing their ground-truth labels."""
-    if not SCORES_PATH.is_file():
+    if not ALERTS_PATH.is_file():
         raise FileNotFoundError(
-            f"Saved test scores are missing: {SCORES_PATH}. Run the AML modelling notebook first."
+            f"Saved test alerts are missing: {ALERTS_PATH}. Run scripts/export_serving_files.py."
         )
 
-    # Read only safe fields for choosing an alert. The parquet also contains
-    # evaluation labels, but this script never prints or sends those labels.
-    scores = pd.read_parquet(
-        SCORES_PATH,
-        columns=["row_id", "Timestamp", "score_lgbm_all", "alert_lgbm_all"],
-    )
-    alerts = scores.loc[scores["alert_lgbm_all"].astype(bool)].copy()
-    alerts = alerts.sort_values(
-        ["Timestamp", "score_lgbm_all"], ascending=[True, False]
-    ).head(limit)
+    alerts = pd.read_parquet(ALERTS_PATH, columns=["row_id", "Timestamp", "score"])
+    alerts = alerts.sort_values(["Timestamp", "score"], ascending=[True, False]).head(limit)
 
     if alerts.empty:
         print("No model alerts were found in the saved test scores.")
         return
 
     print("Model alerts you can review (copy a row_id for the next command):")
-    print(
-        alerts[["row_id", "Timestamp", "score_lgbm_all"]]
-        .rename(columns={"score_lgbm_all": "score"})
-        .to_string(index=False)
-    )
+    print(alerts.to_string(index=False))
 
 
 def print_report(title: str, report: object) -> None:
@@ -70,13 +58,14 @@ def review(row_id: int, *, mediate: bool = True) -> None:
     """Score one row and pass its supported case evidence to the reviewers."""
     # Import here so --help and --list-alerts do not need the provider SDKs.
     from agents.service import review_alert
+    from agents.store import make_store
 
     workflow = "mediated review" if mediate else "independent reviews"
     print(
         f"Preparing alert {row_id}; requesting {workflow}...",
         flush=True,
     )
-    result = review_alert(row_id, mediate=mediate)
+    result = review_alert(row_id, store=make_store(), mediate=mediate)
     print(f"Alert {result.alert_id} | model score: {result.score:.6f}")
     if result.reasons:
         print("Model explanation (signals, not proof):")
