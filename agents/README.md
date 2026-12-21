@@ -319,9 +319,9 @@ Runtime code for both sets is commit `dd0fbbd`.
 The paid runner defaults to cases 01–03. Select case 04 explicitly with
 `--cases 04_documented_payment`. Case 05 is an offline rejection test.
 A repeat on the original cases is a consistency check, not an independent evaluation set.
-Before broader use, add unseen cases and human assessment, including the larger
-evaluation required by the handbook. Expected answers stay in fixture evaluation
-fields, outside the model prompts.
+The [evaluation plan](evaluation/evaluation_criteria.md) combines these checks
+with IBM alerts and human assessment. The Project Guidelines recommend 10–20
+inputs. Expected answers stay outside the model prompts.
 
 ## Module responsibilities
 

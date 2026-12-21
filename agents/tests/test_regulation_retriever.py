@@ -5,10 +5,32 @@ from datetime import date  # Supply explicit dates for temporal retrieval checks
 
 from agents.reference_cases.show_simulated_debate import _legal_context  # Check the demo's law-evidence setup.
 from agents.reference_cases import build_reference_context  # Build the synthetic case without provider calls.
-from agents.regulation_retriever import DOCUMENTS, retrieve_regulations  # Inspect registered sources and local retrieval.
+from agents.regulation_retriever import DOCUMENTS, _text_blocks, retrieve_regulations
 
 
 class RegulationRetrieverTests(unittest.TestCase):  # Group checks for the local legal corpus.
+    def test_wrapped_clause_keeps_its_purpose_and_source(self):
+        # A PDF line break used to cut this clause off at "for the purpose".
+        result = retrieve_regulations(
+            "conversion transfer property derived criminal activity concealing disguising illicit origin",
+            case_date=date(2022, 9, 7),
+        )
+        clause = next(p for p in result.passages if p.document_key == "eu_2018_1673"
+                      and p.article.startswith("Article 3, paragraph (a)"))
+        self.assertIn("for the purpose of concealing or disguising", clause.text)
+        self.assertTrue(clause.text.endswith("action;"))
+        self.assertNotIn("(b)", clause.text)
+
+    def test_wrapped_text_stops_at_boundaries(self):
+        blocks = _text_blocks(
+            "(a) first\ncontinued\n(b) second\n--- PAGE 2 ---\nnext page\n"
+            "1. third\nArticle 4\nnew article\n(c) fourth;\nseparate sentence"
+        )
+        self.assertEqual(blocks, [
+            "(a) first continued", "(b) second", "--- PAGE 2 ---", "next page",
+            "1. third", "Article 4", "new article", "(c) fourth;", "separate sentence",
+        ])
+
     def test_AMLR_is_registered_with_official_source_and_application_dates(self):  # Verify the AMLR source metadata.
         source = next(document for document in DOCUMENTS if document["key"] == "eu_2024_1624")  # Select the AMLR entry.
         self.assertIn("32024R1624", source["url"])  # Confirm the citation points to EUR-Lex CELEX 32024R1624.

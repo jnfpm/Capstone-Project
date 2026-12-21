@@ -114,8 +114,12 @@ def to_jsonable(value: Any) -> Any:
 def anthropic_usage(response: Any) -> dict[str, int]:
     """Token counts from an Anthropic response, if present."""
     usage = getattr(response, "usage", None)
+    # Anthropic reports three separate input counts. Langfuse adds them up,
+    # so the regular input field must exclude cache reads and writes.
     counts = {
         "input": getattr(usage, "input_tokens", None),
+        "cache_creation_input_tokens": getattr(usage, "cache_creation_input_tokens", None),
+        "cache_read_input_tokens": getattr(usage, "cache_read_input_tokens", None),
         "output": getattr(usage, "output_tokens", None),
     }
     return {key: value for key, value in counts.items() if isinstance(value, int)}

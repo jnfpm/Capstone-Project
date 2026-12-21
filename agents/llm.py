@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 
 from agents import config, tracing
+from agents.case_context import compact_records
 from agents.contracts import (
     MEDIATION_JSON_SCHEMA,
     REPORT_JSON_SCHEMA,
@@ -48,10 +49,13 @@ class _Citations:
             for i, item in enumerate(evidence, start=1)
         }
         self.decode = {label: original for original, label in self.encode.items()}
-        self.json = json.dumps(
-            [asdict(replace(item, id=self.encode[item.id])) for item in evidence],
-            ensure_ascii=False,
-        )
+        if compact:
+            self.json = json.dumps(
+                compact_records(evidence, self.encode), ensure_ascii=False, separators=(",", ":")
+            )
+        else:
+            # Keep the original format for scripts that supply their own answers.
+            self.json = json.dumps([asdict(item) for item in evidence], ensure_ascii=False)
 
     def for_prompt(self, report: AgentReport | DefenseReply):
         # The reply and mediator use a new, shared packet. Relabel the
@@ -78,6 +82,10 @@ def _generate_text(
     system_prompt: str, user_prompt: str, *, json_schema: dict | None = None
 ) -> str:
     """Send prompts to the configured provider and return its text response."""
+    user_prompt = (
+        "Each key in facts (e.g. E1) is an evidence ID. Cite those keys in evidence_ids.\n"
+        + user_prompt
+    )
     # Independent reports keep their existing schema. The debate reply supplies
     # its own schema because it must identify the arguments being answered.
     schema = REPORT_JSON_SCHEMA if json_schema is None else json_schema

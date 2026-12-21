@@ -129,14 +129,14 @@ def _run_chat_turn(
     return run_tool_loop(messages, tools, system_prompt)
 
 
-def run_tool_loop(messages, tools, system_prompt: str) -> ChatResult:
+def run_tool_loop(messages, tools, system_prompt: str, *, cache_history: bool = False) -> ChatResult:
     """Let the provider choose tools, using only the list supplied by the caller."""
     if not config.API_KEY:
         raise ChatAgentError(f"{config.KEY_NAME} is empty. Add it to the project .env file.")
     if config.PROVIDER == "google":
         return _run_google_turn(messages, tools, system_prompt)
     if config.PROVIDER == "anthropic":
-        return _run_anthropic_turn(messages, tools, system_prompt)
+        return _run_anthropic_turn(messages, tools, system_prompt, cache_history=cache_history)
     raise ChatAgentError(f"Unsupported provider: {config.PROVIDER!r}.")
 
 
@@ -233,6 +233,8 @@ def _run_anthropic_turn(
     messages: Sequence[Mapping[str, str]],
     tools: Sequence[ChatTool],
     system_prompt: str,
+    *,
+    cache_history: bool = False,
 ) -> ChatResult:
     import anthropic
     from anthropic.types import (
@@ -248,6 +250,9 @@ def _run_anthropic_turn(
     )
 
     client = anthropic.Anthropic(api_key=config.API_KEY)
+    # Claude can reuse the unchanged beginning of the conversation for five
+    # minutes. We still send every message and let the agent choose each tool.
+    cache_options = {"cache_control": {"type": "ephemeral", "ttl": "5m"}} if cache_history else {}
     conversation: list[MessageParam] = []
     for message in messages:
         if message["role"] == "assistant":
@@ -276,13 +281,14 @@ def _run_anthropic_turn(
                     system=system_prompt,
                     messages=conversation,
                     tools=tool_specs if tool_call_count < MAX_TOOL_ROUNDS_PER_TURN else [],
+                    **cache_options,
                 )
             except anthropic.APIError as error:
                 raise ChatAgentError(f"The Anthropic model request failed: {error}") from error
             generation.update(
                 output=tracing.to_jsonable(response.content),
                 usage_details=tracing.anthropic_usage(response),
-                metadata={"stop_reason": response.stop_reason},
+                metadata={"stop_reason": response.stop_reason, "cache_requested": cache_history},
             )
             if response.stop_reason == "max_tokens":
                 raise ChatAgentError(
