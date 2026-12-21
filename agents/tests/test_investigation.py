@@ -27,6 +27,24 @@ class InvestigationTests(unittest.TestCase):
         self.case = build_reference_context(CASE_NAMES[0])
         self.extra = Evidence("older-1", "transaction", "older transfer", "Amount Paid: 27")
 
+    def test_investigation_cache_can_be_switched_off(self):
+        for enabled in (True, False):
+            with (
+                self.subTest(enabled=enabled),
+                patch.multiple(config, PROVIDER="anthropic", API_KEY="fake", PROMPT_CACHING=enabled),
+                patch("anthropic.Anthropic") as client,
+            ):
+                send = client.return_value.messages.create
+                send.return_value = SimpleNamespace(
+                    content=[TextBlock(type="text", text="Done")], stop_reason="end_turn"
+                )
+                Investigation(self.case).gather("defense")
+                if enabled:
+                    self.assertEqual(send.call_args.kwargs["cache_control"],
+                                     {"type": "ephemeral", "ttl": "5m"})
+                else:
+                    self.assertNotIn("cache_control", send.call_args.kwargs)
+
     def test_only_allowed_records_are_visible(self):
         for name in CASE_NAMES:
             case = build_reference_context(name)
@@ -43,6 +61,24 @@ class InvestigationTests(unittest.TestCase):
             ):
                 self.assertIn("evidence", execute_tool(tool, {}, tools))
             self.assertEqual(set(review.seen), set(case.evidence))
+
+    def test_compact_tool_results_keep_every_fact_and_label_stable(self):
+        review = Investigation(self.case)
+        tools = review.tools()
+        first = execute_tool("get_transaction_history", {}, tools)
+        execute_tool("get_model_explanation", {}, tools)
+        self.assertEqual(first, execute_tool("get_transaction_history", {}, tools))
+        # A short label must still point to the exact transfer and field.
+        restored = []
+        for record in first["evidence"]:
+            for label, description in record["facts"].items():
+                fact = review.seen[int(label[1:]) - 1]
+                self.assertEqual(record["reference"], fact.reference)
+                self.assertEqual(record["source"], fact.source)
+                self.assertEqual(description, fact.description)
+                restored.append(fact.id)
+        self.assertTrue(restored)
+        self.assertEqual(restored, review.calls[0]["ids"])
 
     def test_no_arbitrary_query_parameters_or_unbounded_calls(self):
         tools = Investigation(self.case).tools()
@@ -101,7 +137,7 @@ class InvestigationTests(unittest.TestCase):
         def write(system, prompt, **kwargs):
             # Use only the labels visible in this call, just like the model.
             packet = json.loads(prompt.rsplit("\n", 1)[1])
-            labels = {item["description"]: item["id"] for item in packet}
+            labels = {fact: key for record in packet for key, fact in record["facts"].items()}
             prompts.append(self.extra.description in labels)
             defense = len(prompts) in (3, 4)
             ids = [labels[initial.description if defense else self.extra.description]]
@@ -145,12 +181,15 @@ class InvestigationTests(unittest.TestCase):
 
         with (
             patch.object(config, "PROVIDER", "anthropic"),
+            patch.object(config, "PROMPT_CACHING", True),
             patch.object(config, "API_KEY", "fake"),
             patch("anthropic.Anthropic") as client,
             patch("agents.llm._generate_text", side_effect=write),
         ):
             client.return_value.messages.create.side_effect = choices
             result = run_mediated_debate(case)
+            for call in client.return_value.messages.create.call_args_list:
+                self.assertEqual(call.kwargs["cache_control"]["ttl"], "5m")
         self.assertEqual(prompts, [True, True, False, False, True, True])
         self.assertEqual(result.debate.prosecution.findings[0].evidence_ids, [self.extra.id])
         self.assertEqual(result.debate.defense.findings[0].evidence_ids, [initial.id])

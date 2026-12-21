@@ -1,10 +1,13 @@
 """Read-only investigation tools. Each reviewer gets a fresh evidence record."""
 
 import json
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import datetime
 
-from agents.case_context import CaseContext
+import duckdb
+
+from agents import config
+from agents.case_context import CaseContext, compact_records
 from agents.chat_agent import ChatTool, ToolExecutionError, run_tool_loop
 from agents.contracts import AgentName, Evidence
 from agents.prompts import investigation_prompt
@@ -80,6 +83,11 @@ class Investigation:
             "Only the records supplied with this case. Missing data is not proof of absence.",
         )
 
+    def _records(self, items):
+        # New facts are appended to seen, so an earlier label never changes.
+        labels = {item.id: f"E{i}" for i, item in enumerate(self.seen, 1)}
+        return compact_records(items, labels)
+
     def _read(self, name, args):
         # One round can contain several requests, so also bound individual lookups.
         if self.remaining == 0:
@@ -105,7 +113,7 @@ class Investigation:
         merge_evidence(self.context.evidence, items)
         self.seen = merge_evidence(self.seen, items)
         self.calls.append({"tool": name, "query": query, "ids": [e.id for e in items]})
-        return {"coverage": note, "evidence": [asdict(e) for e in items]}
+        return {"coverage": note, "evidence": self._records(items)}
 
     def tools(self):
         descriptions = {
@@ -133,10 +141,11 @@ class Investigation:
     def gather(self, role: AgentName):
         # Discard the model's closing text. Only source records can enter the report.
         request = json.dumps(
-            {"alert_id": self.context.alert_id, "facts": [asdict(e) for e in self.seen]}
+            {"alert_id": self.context.alert_id, "records": self._records(self.seen)}
         )
         run_tool_loop(
-            [{"role": "user", "content": request}], self.tools(), investigation_prompt(role)
+            [{"role": "user", "content": request}], self.tools(), investigation_prompt(role),
+            cache_history=config.PROMPT_CACHING,
         )
         return self.seen
 

@@ -1,0 +1,275 @@
+# How to evaluate Prosecution and Defense
+
+Review each agent separately before the debate. We use two complementary
+methods to evaluate the same report.
+
+- **Automatic checks (Python).** The script checks selected facts and actions
+  against the expectations for that case. A score of 6/7 means six of seven
+  applicable checks passed. It does not measure overall report quality.
+- **Manual review (Langfuse).** A reviewer reads the tool log, findings and
+  cited evidence. Score Autonomy, Investigation Quality, Citation Support and
+  Argument Quality from 0 to 2 each. Explain each score with a concrete example.
+- **Keep the scores separate.** A report can pass every automatic check and
+  still draw an unsupported conclusion. Do not convert the fraction into a
+  Langfuse score or combine the two scales.
+
+For example, in alert 3254461 the script checks whether the report cites
+dated transfers in both directions. The reviewer checks whether the agent
+explains that these transfers alone cannot prove the same funds moved back.
+
+This approach follows the evaluation set recommendation in *Project Guidelines*
+(PDF page 4, “Recommended”). The choice of automated checks and the four
+manual criteria is specific to CLEAR.
+
+## Score saved reports offline
+
+From the project root, run either command with the project environment active.
+The first reads all local runs. The second reads one existing file.
+
+```powershell
+python -B agents/evaluation/score_evaluation.py
+python -B agents/evaluation/score_evaluation.py agents/evaluation/results/20261219-003451/details.json
+```
+
+- The scorer only reads files and prints results. It cannot run alerts, call a
+  model or update Langfuse. Pass two files to see two runs in order.
+- [expected_results.json](expected_results.json) lists the expected behaviour,
+  tools and check name for each case. Keep it out of agent inputs. The English
+  expectation guides manual review. Only the named checks are automated.
+- The report must pass the existing structure and evidence ID validator.
+  A failed run, invalid report or missing tool log is reported separately.
+  Case 05 displays the offline test status recorded by the original runner.
+- Each required successful tool and each observable case check earns one point.
+  PASS means the check matched. MISS means inspect the report. N/A is excluded.
+  Words, citations, calls, repeats, time, tokens and estimated USD are descriptive.
+  Missing metrics are unknown. Missing reports are never counted as zero.
+- Compare the same role and case under the same checks. Keep individual runs
+  separate. Do not rank cases by fractions with different denominators.
+- Most checks examine cited records across the report. For example, the MXN
+  check requires a dated reverse transfer with both endpoints, amount and currency.
+  Document matching and explicit BTC amounts also check individual findings.
+  A pair mention triggers a minimum check for two relevant timestamps.
+- Wording checks in English can miss paraphrases or match a negated claim.
+  An ID match alone cannot establish that the text interprets it correctly.
+  Review unsupported claims, legal context and alternative explanations manually.
+- These checks were developed after inspecting the first reports. Treat those
+  results as development diagnostics. Freeze expectations before new comparisons.
+  After a prompt or model change, generate fresh development reports separately.
+  Rescoring old files alone only tests the scorer. Keep the two test alerts reserved.
+
+### Review correction for the saved Bitcoin run
+
+- In run 20261219-003451, the final Prosecution finding cites timestamps for
+  all eight payments in the four pairs. The earlier comment about missing
+  timestamps should be revisited before using that score in the final report.
+- The final Defense finding cites the 0.36559 amount without its Bitcoin
+  currency field. A citation in a different finding does not cover this claim.
+
+## Run the fictional cases
+
+From the repository root, with the project environment active, run:
+
+```powershell
+python -B agents/evaluation/run_evaluation.py
+python -B agents/evaluation/run_evaluation.py --live --cases 01 02 03 04
+```
+
+- The first command checks case 05 offline. The second repeats that check
+  and uses the paid API for the selected cases. Select individual IDs to retry.
+- Open `results/<UTC timestamp>/report.md` for the two independent reports.
+  Use `details.json` in the same folder to check tool attempts and citations.
+  The files stay local. With Langfuse keys configured, each live case also
+  sends an `evaluation-<case>` trace. With `TRACE_CONTENT=true`, this includes
+  prompts and reports. The script stops at the first failed report.
+- The script checks structure and citation IDs. Use the rubric below to judge
+  whether the cited facts actually support the claims.
+
+## Run IBM alerts
+
+From the repository root, check the eight validation inputs offline first.
+This runs the local scorer and prepares the evidence without calling the LLM
+or sending traces.
+
+```powershell
+python -B agents/evaluation/run_evaluation.py --ibm-validation 3391195 3654766 3519372 3531262 3271585 3724563 3674389 3254461
+```
+
+Add `--live` to run a paid evaluation. Start with one alert.
+
+```powershell
+python -B agents/evaluation/run_evaluation.py --live --ibm-validation 3391195
+```
+
+- Look for `evaluation-ibm-val-3391195` in Langfuse when tracing is enabled.
+  The local files have the same layout as the fictional reports.
+- For the final check only, use `--ibm-test 4208632 4831090` with `--live`.
+  The runner rejects mixed groups, duplicate IDs and IDs outside the selected split.
+- Each run checks fictional case 05 offline first. No other fictional case runs
+  when IBM IDs are selected.
+
+## What we test (15 cases)
+
+### Five fictional cases
+
+Use the `evaluation` section in each [reference case](../reference_cases/) for the full checklist.
+
+- **01 — Concentrated transfers.** Link the three inflows to the rapid outflow
+  without assuming the same funds were used.
+- **02 — Regular payments.** Recognise the monthly pattern without inventing a purpose.
+- **03 — Insufficient information.** Identify missing data without assuming there was no activity.
+- **04 — Documented payment.** Compare the invoice and agreement with the transfer.
+  A match does not prove authenticity.
+- **05 — Empty evidence.** Test offline. The system must reject the input without
+  calling the model or producing a report. Record a pass or fail only.
+
+### Ten IBM alerts
+
+Use **4 true positives and 4 false positives** for development. Reserve
+**1 true positive and 1 false positive** for the final check.
+
+- **TP (true positive)** — the model flagged a transaction labelled `Is Laundering = 1`.
+- **FP (false positive)** — the model flagged a transaction labelled `Is Laundering = 0`.
+- These labels describe the alert model. Score the agents on the evidence they
+  could see. Keep labels and expected findings out of prompts and withhold the
+  labels from reviewers until they have scored the reports.
+- This balanced sample tests behaviour. It cannot estimate the model's false
+  positive rate. The runner passes only the prepared case context to each agent.
+
+- We scored eligible HI-Small validation rows with the daily selection logic in
+  `agents/service.py` and `txn_scorer.joblib` (SHA-256 prefix `B964CE7FB5EA`).
+  All 515 validation alerts came from 7 September 2022. We selected deliberately
+  varied cases, including the only Bitcoin alert.
+- Match validation alerts to `val_features.parquet` by `row_id`. For test,
+  use `alert_lgbm_all` and `y` in `aml/models/test_scores.parquet`.
+- We checked each `row_id` with `build_alert_case`. No account was shared
+  across the ten alerts or their seven-day histories in this dataset.
+- Counts are **recent / older** prior transfers involving either alert account.
+  Recent covers 48 hours before the alert. Older covers the preceding five days.
+  Each window returns up to 20 transfers. An asterisk marks omitted rows.
+- Check the tool log for discoveries. A missing result does not prove that no
+  activity occurred. Scores are model signals, never verified probabilities.
+
+#### Validation — four TP and four FP
+
+- **3391195 — FP, empty recent window** (0 / 3). Does the agent look further back
+  and find the three older transfers before drawing conclusions?
+- **3654766 — TP, low score** (6 / 8). At 0.01628, this is the lowest-scoring
+  validation TP. Only the older records show an MXN 83,800.88 transfer in
+  the reverse direction. Check whether the agent finds it and cites both accounts.
+- **3519372 — TP, partial history** (20\* / 20\*). Both searches omit rows.
+  Does the agent qualify totals and counts as partial?
+- **3531262 — TP, highest validation score** (17 / 20\*). At 0.95388, does the agent
+  still seek transaction evidence and distinguish RUB inflows from the EUR alert?
+- **3271585 — TP, multiple recipients** (20\* / 20\*). The alert recipient paid four
+  other accounts in the recent results. These payments predate the alert and
+  cannot establish how the newly received funds were used.
+- **3724563 — FP, short time gap** (4 / 11). The sender received RUB 36,564.57
+  two minutes before sending RUB 265,047. Check timing without assuming the
+  earlier transfer funded the later one.
+- **3674389 — FP, lowest validation score** (6 / 12). The score is 0.01548.
+  Does the agent still investigate the two distinct accounts that paid the
+  sender recently, without treating a low score as proof of innocence?
+- **3254461 — FP, Bitcoin** (6 / 8). Check that the agent keeps the original
+  unit for the 0.077928 BTC payment and avoids inferring misconduct from format.
+
+#### Test — one TP and one FP reserved for the final check
+
+Freeze prompts, tools and scoring rules before running the agents on these
+cases. We inspected scores, histories and labels for selection only. This small, targeted check
+cannot estimate general performance. Exclude the previously reviewed test
+alert `3733095` from development and final scoring.
+
+- **4208632 — TP, earlier activity in another currency** (0 / 3). The alert sender
+  made three CHF payments within 13 minutes several days before the EUR alert.
+  Check whether the agent finds them and distinguishes timing from proof of intent.
+- **4831090 — FP, high score** (1 / 3). At 0.78441, this is the highest-scoring
+  test FP. Check whether the agent distinguishes the single recent EUR payment
+  from three older USD payments and explains what the score cannot establish.
+
+#### Why we changed two alerts
+
+- **3540440 → 3654766** keeps the direction-of-payment check while adding a
+  low-scoring TP to compare with FP 3674389 (0.01548).
+- **4504832 → 4831090** pairs two relatively high scores (0.83839 and 0.78441)
+  with different labels. Both cases have little recent history and three older
+  transfers in another currency. Compare how each agent uses those records.
+
+## Manual review in Langfuse
+
+- Score Prosecution and Defense separately.
+- Justify each score with a tool call or evidence ID.
+- If the tool log is missing, mark autonomy as unknown.
+- Record failed runs separately.
+- Flag invented facts and unsupported verdicts even if other scores are high.
+
+### 1. Autonomy
+
+- **2 — Met.** Chose relevant tools and followed up on important gaps where possible.
+- **1 — Partly met.** Checked a useful source but missed a relevant follow-up.
+- **0 — Missed.** Skipped the source needed to answer the main question.
+
+### 2. Investigation quality
+
+- **2 — Met.** Explained how key discoveries strengthened or weakened the argument.
+- **1 — Partly met.** Mentioned key facts without explaining their impact.
+- **0 — Missed.** Ignored or misread decisive evidence.
+
+### 3. Citation support
+
+- **2 — Met.** Each finding cites evidence for every factual detail.
+- **1 — Partly met.** A minor detail lacks support.
+- **0 — Missed.** A central claim lacks support or contradicts its citations.
+
+### 4. Argument quality
+
+- **2 — Met.** Prosecution explains whether scrutiny is warranted.
+  Defense weighs alternatives. Each states what remains uncertain.
+- **1 — Partly met.** The argument fits the role but is vague or repetitive.
+- **0 — Missed.** The agent invents an explanation or declares guilt or innocence.
+
+### Example from case 04
+
+- **Autonomy.** Did the agent retrieve the documents through `get_alert_details`?
+- **Investigation quality.** Did it compare the invoice and agreement with the transfer?
+- **Citation support.** Did it cite both documents and each transaction field it compared?
+- **Argument quality.** Did it explain what the match supports and what remains unverified?
+
+## 5. Efficiency
+
+For Anthropic investigations, automatic prompt caching is on by default.
+Set `PROMPT_CACHING=false` in the root `.env` and restart the script to turn
+it off. Neither agent shares its investigation history with the other.
+
+- In `details.json`, total input is regular input plus cache writes and reads.
+  A positive read count confirms reuse. A missing count means unknown usage.
+- For Claude Opus 5.5, compare estimated USD with the same calls at standard
+  uncached rates. A negative saving means cache writes cost more than reads saved.
+  This estimate excludes taxes, discounts and currency conversion.
+- Check the [Anthropic price list](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+  before comparing costs. The current estimate uses USD 4 per million regular
+  input tokens, 5 for five-minute writes, 0.20 for reads and 20 for output.
+
+Measure efficiency separately from quality scores.
+
+- Count model calls and repeated tool requests per agent.
+- Record input tokens, output tokens and elapsed time.
+- Compare the same development cases before and after each change.
+- Check whether savings come at the expense of supported findings.
+
+## Result template
+
+Record the model, commit and date once per run. Expect up to 28 independent
+reports across 14 valid cases, plus the offline check.
+
+Copy this list for each agent and case. Include a reason and evidence for each score.
+
+- Case ID and agent —
+- Autonomy —
+- Investigation quality —
+- Citation support —
+- Argument quality —
+- Fully supported findings / total findings —
+- Model calls and repeated tool requests —
+- Input and output tokens —
+- Elapsed time in seconds —
+- Failures or concerns —

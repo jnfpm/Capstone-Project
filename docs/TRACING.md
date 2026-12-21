@@ -54,6 +54,17 @@ follow it down to the step marked `ERROR` or `WARNING`.
 
 ## Policies
 
+### Investigation cache metrics
+
+For Anthropic calls, `input` in a generation is ordinary uncached input.
+`cache_creation_input_tokens` and `cache_read_input_tokens` are separate
+counts. Sum the three once to match the evaluation report's total input.
+Check `cache_requested` on investigation generations and look for nonzero
+cache reads to confirm reuse. Only the Prosecution and Defense tool loops
+request five-minute caching. Analyst chat, drafting, editing, replies and
+mediation do not request caching. The evaluation runner records estimated
+Opus 5.5 costs in each role's metadata when usage is complete.
+
 - **Prompts and responses are recorded.** The application uses the synthetic
   IBM AML dataset, which contains no real people. For real customer data, set
   `TRACE_CONTENT=false`. Inputs and outputs are then replaced with
@@ -81,6 +92,23 @@ TRACE_CONTENT=true
 Tracing is turned on by `tracing.enable()` in the Streamlit app (`aml/app/main.py`).
 It stays off when:
 - the Langfuse keys are missing, in which case the app still works without traces;
-- the code runs in offline tests or scripts, which never call `enable()` and so never send traces.
+- the code runs in offline tests or the offline check for case 05.
+
+The evaluation runner also calls `tracing.enable()` for `--live` runs.
+Each case produces one `evaluation-<case>` trace. Cases in the same run
+share a session ID based on the local results folder. Open each role to
+inspect its tool calls, draft and revision. With content enabled, the root
+output includes both final reports with their original evidence IDs.
+Failed reports mark the trace as an error. The runner flushes after each case.
+Without keys the runner prints a warning and keeps local results only.
+
+To check the connection without a model call, run this from the repository root:
+
+```powershell
+uv run --locked --isolated --no-editable python -B agents/evaluation/run_evaluation.py --check-langfuse
+```
+
+Look for the printed `clear-check-...` name in the team's Langfuse traces.
+This sends a diagnostic trace only. Each live run reads its own configuration.
 
 The app sends each request's trace when the request finishes (`tracing.flush()`).
