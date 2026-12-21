@@ -2,18 +2,22 @@
 
 from dataclasses import asdict, dataclass, replace
 
+from anthropic import APIError as AnthropicAPIError
+from google.genai.errors import APIError as GoogleAPIError
+from httpx import TransportError
+
 from agents import tracing
 from agents.case_context import CaseContext
 from agents.contracts import (
     AgentReport,
     DefenseReply,
+    MediatorResolution,
     ProsecutionRebuttal,
     pending_findings,
     validate_final_response,
-    MediatorResolution,
     validate_mediation,
-    validate_report,
     validate_reply,
+    validate_report,
 )
 from agents.defense import create_report as create_defense_report
 from agents.defense import create_reply as create_defense_reply
@@ -110,7 +114,15 @@ def run_debate(
             else:
                 result = replace(result, stop_reason="no_pending_objections")
             result = replace(result, rounds_completed=2)
-        except Exception as error:
+        except (
+            AnthropicAPIError,
+            GoogleAPIError,
+            TransportError,
+            ConnectionError,
+            TimeoutError,
+            RuntimeError,
+            ValueError,
+        ) as error:
             # Never include provider messages or a rejected answer in the analyst's result.
             trace.update(level="ERROR", status_message=f"{stage}: {type(error).__name__}")
             result = replace(result, stop_reason="error", failed_stage=stage)

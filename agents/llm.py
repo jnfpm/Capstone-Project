@@ -1,4 +1,4 @@
-"""Call the configured language model and validate its structured report."""
+"""Generate and parse structured reports, debate turns and mediator assessments."""
 
 import json
 from collections.abc import Callable, Sequence
@@ -246,7 +246,7 @@ def generate_defense_reply(
     *,
     text_generator: TextGenerator | None = None,
 ) -> DefenseReply:
-    """Make one reply call, with no editing call, retry loop or further round."""
+    """Generate the opening Defense reply in one call. Later turns use generate_followup."""
     # Stop before spending a call if either initial report is invalid.
     if prosecution.agent != "prosecution" or defense.agent != "defense":
         raise ValueError("debate requires prosecution and defense reports in that order.")

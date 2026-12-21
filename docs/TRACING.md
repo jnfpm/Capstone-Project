@@ -21,21 +21,38 @@ chat-turn                          trace: question, answer, outcome, tools used
 │  │  └─ prosecution revision
 │  │     └─ model-call
 │  ├─ defense report               (same as prosecution)
-│  ├─ defense reply
-│  │  └─ model-call
-│  └─ mediator
+│  ├─ debate
+│  │  ├─ defense_reply
+│  │  │  └─ model-call
+│  │  ├─ prosecution_rebuttal      metadata: pending finding numbers
+│  │  │  └─ model-call
+│  │  └─ defense_response          only for pending findings
+│  │     └─ model-call
+│  └─ mediator                     only after a successful debate
 │     └─ model-call
 └─ chat-model-call                 generation: final answer
 ```
 
-Every observation records its timing.
+Every observation records its timing. The `debate` observation also records
+`rounds_completed`, `stop_reason` and `failed_stage`.
+
+- `no_pending_objections` — Prosecution responded and no final Defense turn
+  was needed. Both rounds count as complete.
+- `max_rounds_reached` — Defense answered the remaining points in round two.
+- `error` — a turn failed. Check `failed_stage`. Earlier valid turns are
+  preserved and automatic mediation is skipped.
+
+The [manual debate runner](../agents/evaluation/evaluation_criteria.md#run-a-debate)
+creates a separate `debate-evaluation-<case>` trace. The same `debate` tree
+sits directly under that trace, without chat or mediation. With `--from-run`,
+the saved reports appear in the trace output without new investigation calls.
 
 | Where | Source |
 |---|---|
 | Trace (`chat-turn`) | `run_chat_turn` in `agents/chat_agent.py` |
 | Chat model calls | `_run_anthropic_turn` / `_run_google_turn` in `agents/chat_agent.py` |
 | Tool calls | `execute_tool` in `agents/chat_agent.py` |
-| Debate steps | `agents/orchestrator.py` and `generate_report` in `agents/llm.py` |
+| Debate steps | `run_debate` in `agents/orchestrator.py` |
 | Debate model calls | `_generate_text` in `agents/llm.py` |
 
 ## How failures appear
