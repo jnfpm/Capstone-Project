@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -223,7 +224,17 @@ def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, objec
     }
 
 
-def _record_analyst_decision(store: Store, arguments: dict[str, object]) -> dict[str, object]:
+def _record_analyst_decision(
+    store: Store, current_analyst: Callable[[], str | None], arguments: dict[str, object]
+) -> dict[str, object]:
+    # The name comes from the app's session, never from the model: the model cannot record a
+    # decision under another analyst's name. The schema has no analyst parameter either.
+    analyst = current_analyst()
+    if not analyst:
+        raise ToolExecutionError(
+            "No analyst is signed in, so the decision cannot be saved. Ask the analyst to "
+            "choose their name in the app first."
+        )
     row_id = _row_id(arguments)
     decision = arguments.get("decision")
     if decision not in DECISION_VALUES:
@@ -246,9 +257,11 @@ def _record_analyst_decision(store: Store, arguments: dict[str, object]) -> dict
                     "and call again with confirm_change=true only if they agree."
                 ),
             }
-        saved = record_decision(row_id, str(decision), note, store)
+        saved = record_decision(row_id, str(decision), note, store, analyst=analyst)
     except STORE_ERRORS as error:
         raise ToolExecutionError(f"Could not save the decision: {error}") from error
+    except ValueError as error:  # e.g. a name no longer in config.ANALYSTS
+        raise ToolExecutionError(f"The decision was not saved: {error}") from error
     return {
         "status": "recorded",
         "decision": asdict(saved),
@@ -307,9 +320,16 @@ def _search_regulations(arguments: dict[str, object]) -> dict[str, object]:
     }
 
 
-def make_chat_tools(store: Store) -> tuple[ChatTool, ...]:
+def make_chat_tools(
+    store: Store, current_analyst: Callable[[], str | None] = lambda: None
+) -> tuple[ChatTool, ...]:
     """The assistant's tools, reading and writing the data in this store. The app makes them
-    once per browser tab, with that tab's store."""
+    once per browser tab, with that tab's store.
+
+    current_analyst returns the signed-in analyst's name, or None. It is a function, not a
+    name, because the tools outlive a sign-in: it is asked each time a decision is saved.
+    Without a signed-in analyst, record_analyst_decision returns an error and saves nothing.
+    """
     return (
         ChatTool(
             name="list_alerts",
@@ -384,7 +404,8 @@ def make_chat_tools(store: Store) -> tuple[ChatTool, ...]:
                 "with an optional note. Call it only when the analyst explicitly states a decision; "
                 "never decide for them. If the alert already has a decision, the result asks for "
                 "confirmation: ask the analyst, then call again with confirm_change=true only if "
-                "they agree. Earlier decisions are kept as history."
+                "they agree. Earlier decisions are kept as history. The decision is saved "
+                "under the signed-in analyst's name."
             ),
             parameters={
                 "type": "object",
@@ -397,6 +418,8 @@ def make_chat_tools(store: Store) -> tuple[ChatTool, ...]:
                 "required": ["row_id", "decision"],
                 "additionalProperties": False,
             },
-            execute=lambda arguments: _record_analyst_decision(store, arguments),
+            execute=lambda arguments: _record_analyst_decision(
+                store, current_analyst, arguments
+            ),
         ),
     )

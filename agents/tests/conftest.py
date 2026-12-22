@@ -10,6 +10,7 @@ from agents.store import ParquetStore
 config.MONGODB_URI = ""  # whatever .env says: the app's code under test uses the local store
 
 ALICE, BOB, CAROL, DAVE = "10:A", "20:B", "30:C", "40:D"
+ANALYST = config.ANALYSTS[0]  # who records the decisions in the tests
 NOON = pd.Timestamp("2022-09-05 12:00")
 
 

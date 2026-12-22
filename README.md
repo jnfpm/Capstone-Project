@@ -34,6 +34,16 @@ small example data, and skip the MongoDB tests when `MONGODB_URI` is not set.
 uv run streamlit run aml/app/main.py
 ```
 
+The app first asks **who is reviewing**: the analyst picks their name from `ANALYSTS` (in
+`.env`; by default Maiara, Joana, Mariana and Daniyal). Each decision is saved with that name,
+for the audit trail and the dashboard. The name is kept for the browser tab only, and
+**Switch** (top right) chooses another analyst and clears the conversation with the assistant.
+This labels who decided; it is **not authentication**, since anyone can pick any name.
+
+**Personal data.** The only personal data CLEAR stores is the analyst's first name on each
+decision they save, needed to know who decided what. It is kept with the decision, which is
+never edited or deleted, as an audit trail. The transactions are the synthetic IBM AML dataset.
+
 ## Where the data lives
 
 | What | Where | In git |

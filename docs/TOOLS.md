@@ -121,9 +121,13 @@ states a decision; the agents never decide.
   - `note` (string, optional, up to 2000 characters): the analyst's reason.
   - `confirm_change` (boolean, optional, default `false`): must be `true` to
     replace a decision the alert already has.
+  - There is no analyst parameter. The decision is saved under the analyst
+    signed in to the app (`aml/app/auth.py`), so the model cannot record a
+    decision under someone else's name; an `analyst` argument is ignored.
 - **Returns**
-  - `status: "recorded"`, the saved `decision` (with a UTC `recorded_at` time)
-    and the `previous_decision`, if any.
+  - `status: "recorded"`, the saved `decision` (with a UTC `recorded_at` time
+    and the `analyst` who made it) and the `previous_decision`, if any.
+    Decisions saved before analysts were recorded have an empty `analyst`.
   - `status: "confirmation_required"` and the `current_decision` when the
     alert already has a decision and `confirm_change` is not `true`. Nothing
     is saved; the assistant must ask the analyst before calling again.
@@ -135,8 +139,8 @@ states a decision; the agents never decide.
     `DECISIONS_DB_PATH` to change it. Either way, decisions are appended,
     never edited or deleted, so earlier decisions remain as an audit trail.
 - **Failures**
-  - Returns an error if an argument is invalid or the database cannot be read
-    or written.
+  - Returns an error if an argument is invalid, no analyst is signed in, or
+    the database cannot be read or written. Nothing is saved in any of these.
 - **External calls**
   - MongoDB Atlas, when `MONGODB_URI` is set. No model calls.
 - **Retries**

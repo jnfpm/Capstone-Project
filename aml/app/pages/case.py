@@ -11,6 +11,7 @@ from html import escape
 import pandas as pd
 import streamlit as st
 
+import auth
 import case_view as view
 from agents import config, tracing
 from agents.chat_agent import ToolExecutionError
@@ -283,9 +284,14 @@ with decision_column, st.container(key="decision_panel"):  # styled in case_view
     st.subheader("Analyst decision")
     if current:
         st.markdown(f"**Current:** {view.DECISION_LABELS.get(current.decision, current.decision)}")
-        st.caption(f"Saved {current.recorded_at}" + (f" · “{current.note}”" if current.note else ""))
+        st.caption(
+            f"Saved {current.recorded_at} by {current.analyst_label}"
+            + (f" · “{current.note}”" if current.note else "")
+        )
     else:
         st.markdown("**Current:** none yet")
+    analyst = auth.current_analyst()  # main.py shows this page only to a signed-in analyst
+    st.caption(f"Deciding as **{analyst}**")
 
     choice = st.radio(
         "Your decision",
@@ -304,7 +310,7 @@ with decision_column, st.container(key="decision_panel"):  # styled in case_view
         width="stretch",
     ):
         try:
-            record_decision(row_id, choice, note, store)
+            record_decision(row_id, choice, note, store, analyst=analyst)
         except (ValueError, *STORE_ERRORS) as error:
             st.error(f"The decision was not saved: {error}")
         else:
