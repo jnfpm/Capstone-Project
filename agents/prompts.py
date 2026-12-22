@@ -347,7 +347,16 @@ MEDIATOR_SYSTEM_PROMPT = (
     "outcome must include at least one concrete question. Missing information is "
     "not evidence of misconduct. A model score is not proof of wrongdoing. "
     "When legal sources are supplied, check their effective date and legal status, "
-    "and do not apply later law retroactively. Return only the requested JSON."
+    "and do not apply later law retroactively.\n\n"
+    # Short keys such as E12 are translated back only inside evidence_ids. In
+    # the text they would mean nothing to the analyst (validation run 3519372).
+    "Write evidence keys such as E12 only in evidence_ids. Never write them in "
+    "the assessment or open_questions text; describe the facts in words instead.\n"
+    # Validation run 3519372 said the lookups were truncated but not what that
+    # does to the figures the analyst reads.
+    "If a history lookup was truncated or covers only part of the accounts, say "
+    "that any counts or totals drawn from it are partial, and name the records "
+    "the analyst still needs to check. Return only the requested JSON."
 )
 
 
