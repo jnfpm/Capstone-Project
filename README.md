@@ -44,6 +44,26 @@ This labels who decided; it is **not authentication**, since anyone can pick any
 decision they save, needed to know who decided what. It is kept with the decision, which is
 never edited or deleted, as an audit trail. The transactions are the synthetic IBM AML dataset.
 
+## Dashboards
+
+The **Dashboards** menu has two pages. Each chart has a "Show the data" table under it.
+
+- **Analyst activity:** the decisions made in the last hour, 24 hours, 7 or 30 days, for the
+  whole team or one analyst: how many were escalated, sent for more information or closed,
+  over time, by analyst and by alert risk; decisions that changed an earlier one; and the
+  most recent decisions (select a row to open the case). Below, the alert queue as it is now.
+  Decisions saved before analysts were named count as "Unknown analyst".
+- **Transactions:** what the model scored and flagged on the test days (8-10 Sep 2022), by
+  day and payment format: counts, flag rate, volume, alerts by risk level, transactions and
+  alerts per hour, the share flagged per payment format, and how flagged and other amounts
+  spread. These are the test sample's own counts, not weighted up to a bank's volume, and no
+  ground-truth column is read: a flag is a reason to review, not proof.
+
+The counting is in `aml/app/dashboard_data.py` (tested in `aml/app/tests/`), the charts in
+`aml/app/dashboard_charts.py`. Decision colours follow the review statuses (Escalated red,
+In review violet, Closed green), stacked with violet between red and green so that
+red-green colour-blind readers can tell them apart.
+
 ## Where the data lives
 
 | What | Where | In git |
@@ -55,7 +75,7 @@ never edited or deleted, as an audit trail. The transactions are the synthetic I
 
 `agents/store.py` is the only code that reads or writes transactions and decisions.
 `make_store()` returns a `MongoStore` when `MONGODB_URI` is set and a `ParquetStore` (local
-Parquet files read with DuckDB, plus SQLite) when it is not. Both have the same five methods
+Parquet files read with DuckDB, plus SQLite) when it is not. Both have the same six methods
 and return the same column names, so the agents and tools never know which one ran. The app
 makes one store per browser tab, in `st.session_state`.
 

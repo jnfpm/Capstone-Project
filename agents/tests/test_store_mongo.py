@@ -69,6 +69,20 @@ def test_a_changed_decision_is_appended_and_the_newest_is_current(mongo):
     assert mongo.decisions.count_documents({"row_id": 1}) == 2  # the audit trail stays
 
 
+def test_the_history_is_the_same_as_the_local_store_gives(mongo, parquet_store):
+    for store in (mongo, parquet_store):
+        record_decision(1, "needs_more_info", "first", store, analyst=ANALYST)
+        record_decision(2, "dismiss", "", store, analyst=ANALYST)
+        record_decision(1, "escalate", "second", store, analyst=ANALYST)
+
+    def key(decision):  # the times differ by the moment each store saved
+        return (decision.row_id, decision.decision, decision.note, decision.analyst)
+
+    assert [key(d) for d in mongo.decision_history()] == [
+        key(d) for d in parquet_store.decision_history()
+    ]
+
+
 def test_a_decision_is_stored_with_its_analyst(mongo):
     record_decision(1, "escalate", "", mongo, analyst=ANALYST)
 

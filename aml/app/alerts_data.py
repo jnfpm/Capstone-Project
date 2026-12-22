@@ -31,7 +31,8 @@ STATUS_BY_DECISION = {
 }
 
 
-def _risk_level(score: float) -> str:
+def risk_level(score: float) -> str:
+    """The risk band of a model score: High, Medium or Low."""
     if score >= HIGH_RISK:
         return "High"
     if score >= MEDIUM_RISK:
@@ -45,7 +46,7 @@ def _load_alerts(path: str, modified: float) -> pd.DataFrame:
     scores = pd.read_parquet(path, columns=SAFE_COLUMNS)
     alerts = scores.loc[scores["alert_lgbm_all"].astype(bool)].drop(columns="alert_lgbm_all")
     alerts = alerts.rename(columns={"Timestamp": "timestamp", "score_lgbm_all": "score"})
-    alerts["risk"] = alerts["score"].map(_risk_level)
+    alerts["risk"] = alerts["score"].map(risk_level)
     return alerts.reset_index(drop=True)
 
 

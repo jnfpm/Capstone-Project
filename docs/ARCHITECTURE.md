@@ -25,7 +25,7 @@ the store only keeps it. `agents/tracing.py` sends traces to Langfuse when its k
 
 ## The store
 
-`Store` is a `Protocol` with five methods:
+`Store` is a `Protocol` with six methods:
 
 | Method | What it returns |
 |---|---|
@@ -34,6 +34,7 @@ the store only keeps it. `agents/tracing.py` sends traces to Langfuse when its k
 | `latest_decision(row_id)` | The newest decision for the alert, or `None`. |
 | `current_decisions()` | The newest decision of every alert that has one, in one read, for the alert list's statuses. |
 | `add_decision(decision)` | Appends a decision. Nothing is edited or deleted. |
+| `decision_history()` | Every decision ever saved, oldest first, including replaced ones, for the Analyst activity dashboard. |
 
 Two classes implement it, and `make_store()` picks one from `config.MONGODB_URI`:
 
@@ -77,7 +78,7 @@ committed in `aml/serving/` (43 MB, without labels) instead of being stored in A
   `Is Laundering`, `Attempt ID`, `Pattern Type`, `weight`, `seed_from`, `seed_to` or split
   column. The agents cannot see what the model was trained to predict.
 - **One code path for both stores.** The local store keeps the project runnable and testable
-  without a network or an account; the price is two implementations of five methods, kept
+  without a network or an account; the price is two implementations of six methods, kept
   equal by a test.
 - **Load once, read only.** `scripts/load_transactions.py` fills `transactions` from a computer
   that has the data; the app never writes transactions. Only decisions are written at run time.

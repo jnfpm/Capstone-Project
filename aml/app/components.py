@@ -6,7 +6,6 @@ from html import escape
 
 import pandas as pd
 import streamlit as st
-
 from styles import BORDER, CHARCOAL, LAVENDER, LAVENDER_TINT, PANEL, SECONDARY_TEXT, VIOLET
 
 # Muted colours, kept apart from the brand violet so they read as meaning.
@@ -181,13 +180,17 @@ SUMMARY_TILE_CSS = f"""
 """
 
 
-def summary_tiles(tiles: list[tuple[str, int, str, str]]) -> None:
-    """The headline counts as pinned cards: (label, count, short note, meaning colour)."""
+def summary_tiles(tiles: list[tuple[str, int | str, str, str]]) -> None:
+    """The headline numbers as pinned cards: (label, value, short note, meaning colour).
+
+    A whole number is shown with thousands separators; text (a share, an amount) as given.
+    """
     cards = "".join(
         f'<div class="summary-tile"><div class="sum-label"><i style="background:{color}"></i>'
-        f'{escape(label)}</div><div class="sum-value">{count:,}</div>'
+        f'{escape(label)}</div><div class="sum-value">'
+        f'{f"{value:,}" if isinstance(value, int) else escape(value)}</div>'
         f'<div class="sum-note">{escape(note)}</div></div>'
-        for label, count, note, color in tiles
+        for label, value, note, color in tiles
     )
     st.html(SUMMARY_TILE_CSS + f'<div class="summary-tiles">{cards}</div>')
 
