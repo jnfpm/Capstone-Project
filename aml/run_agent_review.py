@@ -89,6 +89,8 @@ def review(row_id: int, *, mediate: bool = True) -> None:
                 print(f"   Evidence: {', '.join(reply.evidence_ids)}")
     if debate.stop_reason:
         print(f"\nRounds completed: {debate.rounds_completed} | Stop: {debate.stop_reason}")
+    if debate.failed_stage == "mediator":
+        raise SystemExit("The mediator failed twice. The debate above is kept, with no assessment.")
     if debate.failed_stage:
         raise SystemExit(f"Incomplete debate at {debate.failed_stage}. Mediation skipped.")
     if result.mediation is not None:

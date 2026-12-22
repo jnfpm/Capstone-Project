@@ -190,6 +190,47 @@ class MediatorTests(unittest.TestCase):
         self.assertIs(result.debate, debate)
         self.assertIs(result.mediation, self.resolution)
 
+    def _mediate(self, *mediator_outputs):
+        """Run the mediated entry point with the given mediator answers in order."""
+        debate = DebateResult(
+            self.prosecution, self.defense, defense_reply=self.reply,
+            rounds_completed=2, stop_reason="no_pending_objections",
+        )
+        context = CaseContext(alert_id="case-1", evidence=tuple(self.evidence))
+        with (
+            patch("agents.orchestrator.run_debate", return_value=debate),
+            patch(
+                "agents.orchestrator.create_mediator_resolution",
+                side_effect=list(mediator_outputs),
+            ) as create_resolution,
+        ):
+            result = run_mediated_debate(context)
+        return debate, result, create_resolution
+
+    def test_rejected_assessment_is_tried_once_more(self):
+        # The first answer skips prosecution finding 1, so validation rejects it.
+        skipped = MediatorResolution("mediator", [])
+
+        debate, result, create_resolution = self._mediate(skipped, self.resolution)
+
+        self.assertEqual(create_resolution.call_count, 2)
+        self.assertIs(result.debate, debate)
+        self.assertIs(result.mediation, self.resolution)
+        self.assertIsNone(result.debate.failed_stage)
+
+    def test_mediator_failing_twice_keeps_the_debate(self):
+        debate, result, create_resolution = self._mediate(
+            MediatorResolution("mediator", []), RuntimeError("provider failed")
+        )
+
+        self.assertEqual(create_resolution.call_count, 2)
+        self.assertIsNone(result.mediation)
+        self.assertEqual(result.debate.failed_stage, "mediator")
+        # The valid debate is kept as it was, so the paid turns are not lost.
+        self.assertEqual(result.debate.prosecution, debate.prosecution)
+        self.assertEqual(result.debate.defense_reply, debate.defense_reply)
+        self.assertEqual(result.debate.stop_reason, "no_pending_objections")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,19 @@ from agents.mediator import create_resolution as create_mediator_resolution
 from agents.prosecution import create_report as create_prosecution_report
 
 
+# A model turn can fail at the provider, on the network, or when its answer is
+# rejected by validation (ValueError). The debate and the mediator catch these.
+TURN_ERRORS = (
+    AnthropicAPIError,
+    GoogleAPIError,
+    TransportError,
+    ConnectionError,
+    TimeoutError,
+    RuntimeError,
+    ValueError,
+)
+
+
 @dataclass(frozen=True)
 class DebateResult:
     """The two sides' reports for one case."""
@@ -114,15 +127,7 @@ def run_debate(
             else:
                 result = replace(result, stop_reason="no_pending_objections")
             result = replace(result, rounds_completed=2)
-        except (
-            AnthropicAPIError,
-            GoogleAPIError,
-            TransportError,
-            ConnectionError,
-            TimeoutError,
-            RuntimeError,
-            ValueError,
-        ) as error:
+        except TURN_ERRORS as error:
             # Never include provider messages or a rejected answer in the analyst's result.
             trace.update(level="ERROR", status_message=f"{stage}: {type(error).__name__}")
             result = replace(result, stop_reason="error", failed_stage=stage)
@@ -133,6 +138,10 @@ def run_debate(
             "failed_stage": result.failed_stage,
         })
         return result
+
+
+# One retry: the mediator is one call, while the debate before it is up to 17.
+MEDIATOR_ATTEMPTS = 2
 
 
 @dataclass(frozen=True)
@@ -146,14 +155,29 @@ class MediatedDebateResult:
 def run_mediated_debate(
     context: CaseContext, *, text_generator: TextGenerator | None = None
 ) -> MediatedDebateResult:
-    """Pass the full, validated exchange to the existing mediator."""
+    """Pass the full, validated exchange to the existing mediator.
+
+    A failed or rejected assessment is tried once more. If that also fails, keep
+    the valid debate, mark failed_stage="mediator" and return no assessment.
+    """
     debate = run_debate(context, text_generator=text_generator)
     if debate.stop_reason == "error":
         return MediatedDebateResult(debate, None)
     context = debate.context or context
-    with tracing.observation("mediator"):
-        mediation = create_mediator_resolution(context, debate, text_generator=text_generator)
-        validate_mediation(
-            mediation, debate.prosecution, debate.defense, debate.defense_reply, context.evidence
-        )
-    return MediatedDebateResult(debate, mediation)
+    for attempt in range(1, MEDIATOR_ATTEMPTS + 1):
+        try:
+            # Each attempt is its own step, so a trace shows the retry.
+            with tracing.observation("mediator", metadata={"attempt": attempt}):
+                mediation = create_mediator_resolution(
+                    context, debate, text_generator=text_generator
+                )
+                validate_mediation(
+                    mediation, debate.prosecution, debate.defense, debate.defense_reply,
+                    context.evidence,
+                )
+        except TURN_ERRORS:
+            # Same rule as the debate: never pass provider messages or a
+            # rejected answer to the analyst. The trace records the error.
+            continue
+        return MediatedDebateResult(debate, mediation)
+    return MediatedDebateResult(replace(debate, failed_stage="mediator"), None)
