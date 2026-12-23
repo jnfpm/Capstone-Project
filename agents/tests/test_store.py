@@ -132,6 +132,40 @@ def test_an_invalid_decision_is_refused_and_nothing_is_stored(
     assert latest_decision(1, parquet_store) is None
 
 
+# ------------------------------------------------------------------ reviews
+
+
+def review(row_id=1, outcome="supported"):
+    """A small review document, as chat_tools.py builds one."""
+    return {
+        "row_id": row_id,
+        "reviewed_at": "2026-12-21T16:00:00+00:00",
+        "complete": True,
+        "mediation": [{"prosecution_finding": 1, "outcome": outcome, "open_questions": []}],
+    }
+
+
+def test_an_alert_never_reviewed_has_no_review(parquet_store):
+    assert parquet_store.latest_review(1) is None
+
+
+def test_a_saved_review_reads_back_unchanged_and_the_newest_is_current(parquet_store):
+    parquet_store.add_review(review(1, "supported"))
+    parquet_store.add_review(review(1, "not_supported"))
+    parquet_store.add_review(review(2))
+
+    assert parquet_store.latest_review(1) == review(1, "not_supported")
+    with sqlite3.connect(parquet_store.decisions_path) as connection:
+        kept = connection.execute("SELECT COUNT(*) FROM reviews WHERE row_id = 1").fetchone()
+    assert kept == (2,)  # the earlier review stays
+
+
+@pytest.mark.parametrize("bad", [{"complete": True}, {"row_id": "1"}, {"row_id": True}])
+def test_a_review_without_an_integer_row_id_is_refused(parquet_store, bad):
+    with pytest.raises(TypeError):
+        parquet_store.add_review(bad)
+
+
 # ------------------------------------------------------------------ choosing the store
 
 

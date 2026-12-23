@@ -51,13 +51,14 @@ except ValueError as error:
 if ANTHROPIC_MAX_TOKENS <= 0:
     raise ValueError("ANTHROPIC_MAX_TOKENS must be a positive integer.")
 
-# Analyst decisions are saved in a local SQLite file. The default lives under
-# data/, which is not committed. Set DECISIONS_DB_PATH to store it elsewhere.
+# Without MongoDB, analyst decisions and completed reviews are saved in a local SQLite file.
+# The default lives under data/, which is not committed. Set DECISIONS_DB_PATH to store it
+# elsewhere.
 DECISIONS_DB_PATH = Path(
     os.getenv("DECISIONS_DB_PATH", str(ROOT / "data" / "analyst_decisions.sqlite3"))
 )
 
-# Set: transactions and analyst decisions live in MongoDB Atlas (see agents/store.py).
+# Set: transactions, analyst decisions and reviews live in MongoDB Atlas (see agents/store.py).
 # Empty: the local files under aml/data and DECISIONS_DB_PATH. Never print its value.
 MONGODB_URI = os.getenv("MONGODB_URI", "")
 
