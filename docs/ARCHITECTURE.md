@@ -9,13 +9,15 @@ only `agents/config.py` reads the environment.
 aml/app/main.py            Streamlit page: chat, one store and one tool list per browser tab
         |
 agents/chat_agent.py       chat loop with an allowlisted set of tools
-agents/chat_tools.py       list_alerts, get_alert_details, review_alert, search_regulations,
-        |                  record_analyst_decision; turn failures into error results
+agents/chat_tools.py       list_alerts, get_alert_details, review_alert, get_review,
+        |                  search_regulations, record_analyst_decision; turn failures into
+        |                  error results
 agents/service.py          score the alert's day, collect its evidence, build the case
         |                  (case_data, case_context, regulation_retriever)
 agents/orchestrator.py     prosecution, defense and mediator, with read-only
         |                  investigation_tools and validated evidence citations (contracts, llm)
-agents/store.py            the only code that reads or writes transactions and decisions
+agents/store.py            the only code that reads or writes transactions, decisions and
+        |                  reviews
         |
 MongoDB Atlas (MONGODB_URI set)   or   local Parquet + SQLite (MONGODB_URI empty)
 ```
@@ -25,7 +27,7 @@ the store only keeps it. `agents/tracing.py` sends traces to Langfuse when its k
 
 ## The store
 
-`Store` is a `Protocol` with six methods:
+`Store` is a `Protocol` with seven methods:
 
 | Method | What it returns |
 |---|---|
@@ -35,16 +37,20 @@ the store only keeps it. `agents/tracing.py` sends traces to Langfuse when its k
 | `current_decisions()` | The newest decision of every alert that has one, in one read, for the alert list's statuses. |
 | `add_decision(decision)` | Appends a decision. Nothing is edited or deleted. |
 | `decision_history()` | Every decision ever saved, oldest first, including replaced ones, for the Analyst activity dashboard. |
+| `latest_review(row_id)` | The newest completed review of the alert, as a JSON document, or `None`. |
+| `add_review(review)` | Appends a completed review, keyed by its `row_id`. Nothing is edited or deleted. |
 
 Two classes implement it, and `make_store()` picks one from `config.MONGODB_URI`:
 
-- **`MongoStore`**: database `clear`, one document per transfer in `transactions` and one per
-  decision in `analyst_decisions`. Field names are snake_case, because MongoDB reads a dot as
+- **`MongoStore`**: database `clear`, one document per transfer in `transactions`, one per
+  decision in `analyst_decisions` and one per completed review in `reviews`. Field names are snake_case, because MongoDB reads a dot as
   a path and the source has `Account.1`. The store converts them back to the source column
   names, so callers see the same rows from either store. Decisions are ordered by a counter
-  document (`counters`), not by time, so two decisions in the same second keep their order.
+  document (`counters`), not by time, so two decisions in the same second keep their order;
+  reviews use their own counter the same way.
 - **`ParquetStore`**: the subsample files under `aml/data/processed/sample/group/`, queried with
-  DuckDB without loading them whole, and a SQLite file for decisions. Used without
+  DuckDB without loading them whole, and a SQLite file for decisions and reviews (the review
+  document is kept as JSON text). Used without
   `MONGODB_URI` and by the tests.
 
 Both break ties between transfers at the same second in the same order (accounts, then amounts,
@@ -54,7 +60,31 @@ format and currencies), so a history cut at 20 rows is the same from either stor
 Indexes in Atlas: `(acct_from, timestamp desc)` and `(acct_to, timestamp desc)` serve the
 history query, which asks for either account on either side within a time window; `row_id`
 (unique, for transfers that have one) finds an alert's transfer; and `(row_id, seq desc)` finds
-an alert's newest decision.
+an alert's newest decision, and in `reviews` its newest review. The review index is created by
+`add_review` itself, so an existing database needs no reload.
+
+## Saved reviews
+
+A review makes up to 18 model calls: two independent reports, a two-round debate and the
+mediator. `review_alert` (`agents/chat_tools.py`) turns each review into one document with the
+reports, every debate turn, the mediator's assessment, the evidence they cite, and when, with
+which provider and model, and how the debate ended. A review is **complete** only when the
+debate ended in one of its two successful ways (`max_rounds_reached`, `no_pending_objections`)
+and the mediator assessed it.
+
+- A complete review is appended to the store. The next request for the same alert, in any tab
+  or after a restart, returns it with no model calls; `get_review` reads it to answer questions
+  about a review already done.
+- An incomplete review (the debate stopped on an API or validation error) is shown with
+  `complete: false`, the stage where it stopped and only the turns that passed validation. It
+  is never saved, so a saved review is always a whole one and asking again runs a new review.
+- A saved review is reused even if the model in `.env` changes later; the document records the
+  model that wrote it.
+
+This is not the same as tracing. Langfuse records every model call for the team to debug,
+keeps it for 30 days and can hide the content (`TRACE_CONTENT=false`); the app cannot look a
+review up there by alert. The `reviews` collection is application data the analyst and the
+assistant read by `row_id`.
 
 ## Why MongoDB
 
@@ -78,10 +108,14 @@ committed in `aml/serving/` (43 MB, without labels) instead of being stored in A
   `Is Laundering`, `Attempt ID`, `Pattern Type`, `weight`, `seed_from`, `seed_to` or split
   column. The agents cannot see what the model was trained to predict.
 - **One code path for both stores.** The local store keeps the project runnable and testable
-  without a network or an account; the price is two implementations of six methods, kept
+  without a network or an account; the price is two implementations of seven methods, kept
   equal by a test.
 - **Load once, read only.** `scripts/load_transactions.py` fills `transactions` from a computer
-  that has the data; the app never writes transactions. Only decisions are written at run time.
+  that has the data; the app never writes transactions. Only decisions and completed reviews
+  are written at run time.
+- **Reviews are reused, not refreshed.** Reusing the saved review saves the model calls and
+  keeps one answer per alert, but a review stays as the model and prompts of its day wrote it.
+  Measuring whether new prompts do better is the evaluation set's job (`agents/evaluation/`).
 
 ## Failures
 

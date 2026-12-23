@@ -241,6 +241,43 @@ alert `3733095` from development and final scoring.
 
 ## Debate turns in Langfuse
 
+### Run a debate
+
+Run one case at a time from the repository root with the project environment
+active. Choose a fictional case (`01` to `04`) or a listed IBM validation alert.
+The runner excludes the reserved test alerts and skips the Mediator.
+
+**Check inputs offline.** Without `--live`, these commands prepare the case
+and exit before generating reports, starting a debate or sending a trace.
+
+```bash
+python -B agents/evaluation/run_debate_evaluation.py --case 01
+python -B agents/evaluation/run_debate_evaluation.py --ibm-validation 3654766
+```
+
+**Run with the API.** Configure the provider key and both Langfuse keys in
+`.env`. Set `TRACE_CONTENT=true` to read arguments and citations in Langfuse.
+Choose one command. Both use model credits.
+
+```bash
+# Start fresh investigations, generate both reports and run the debate.
+python -B agents/evaluation/run_debate_evaluation.py --ibm-validation 3654766 --live
+
+# Reuse both saved reports and generate only the debate turns.
+python -B agents/evaluation/run_debate_evaluation.py --ibm-validation 3254461 --from-run 20261219-204159 --live
+```
+
+Replace the example run ID with a local folder under `agents/evaluation/results/`
+whose `details.json` contains both reports for the selected case. Replay still
+loads the current case and checks the starting evidence IDs and saved citations.
+Omit `--live` to check compatibility first.
+
+### Score the turns
+
+Find the trace name and session printed in the terminal (for example,
+`debate-evaluation-ibm-val-3654766`). The trace output contains both reports
+and the shared evidence. The runner does not save local scores or grade the debate.
+
 Open `debate` and select each completed turn individually under **Annotate**.
 Attach four integer scores (0, 1 or 2) to the observation, not the whole trace.
 Read all replies in the turn and give one score per criterion for the turn.

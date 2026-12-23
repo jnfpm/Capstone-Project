@@ -1,5 +1,5 @@
-"""Transactions and analyst decisions: the only code that reads or writes where they are kept,
-local files or MongoDB Atlas.
+"""Transactions, analyst decisions and completed reviews: the only code that reads or writes
+where they are kept, local files or MongoDB Atlas.
 
 Both stores return transactions with the column names of the source files ("Account.1",
 "Amount Paid", ...), so the code that builds the agents' evidence never knows which one ran.
@@ -9,6 +9,7 @@ are never read here.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
@@ -26,6 +27,7 @@ from agents import config
 from agents.decisions import AnalystDecision
 
 Transaction = dict[str, Any]
+Review = dict[str, Any]  # one completed review as a JSON-ready document; chat_tools.py builds it
 
 AML_DATA = config.ROOT / "aml" / "data" / "processed"
 SAMPLE_DIR = AML_DATA / "sample" / "group"  # the subsample the model uses, in three files
@@ -100,6 +102,13 @@ class Store(Protocol):
         """Every decision ever saved, oldest first, including replaced ones: the dashboard
         counts the decisions made in a period, not only each alert's current one."""
         ...
+    def latest_review(self, row_id: int) -> Review | None:
+        """The newest completed review of the alert, or None if it was never reviewed."""
+        ...
+
+    def add_review(self, review: Mapping[str, Any]) -> None:
+        """Append a completed review, keyed by its "row_id". Never edit: the newest is current."""
+        ...
 
 
 # ------------------------------------------------------------------ local files
@@ -131,8 +140,8 @@ _SELECT = ", ".join(f'"{column}"' for column in OUTPUT_COLUMNS)
 
 
 class ParquetStore:
-    """Transactions in Parquet files, read with DuckDB without loading them whole; decisions in
-    a SQLite file. Used when MONGODB_URI is not set, and by the tests."""
+    """Transactions in Parquet files, read with DuckDB without loading them whole; decisions and
+    reviews in a SQLite file. Used when MONGODB_URI is not set, and by the tests."""
 
     def __init__(
         self,
@@ -230,6 +239,12 @@ class ParquetStore:
             connection.execute(
                 "ALTER TABLE analyst_decisions ADD COLUMN analyst TEXT NOT NULL DEFAULT ''"
             )
+        connection.execute(  # one row per review: the document as JSON text
+            "CREATE TABLE IF NOT EXISTS reviews ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "row_id INTEGER NOT NULL, "
+            "review TEXT NOT NULL)"
+        )
         return connection
 
     def latest_decision(self, row_id: int) -> AnalystDecision | None:
@@ -271,6 +286,20 @@ class ParquetStore:
                 ),
             )
 
+    def latest_review(self, row_id: int) -> Review | None:
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute(
+                "SELECT review FROM reviews WHERE row_id = ? ORDER BY id DESC LIMIT 1", (row_id,)
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def add_review(self, review: Mapping[str, Any]) -> None:
+        text = json.dumps(review, ensure_ascii=False)  # fails before writing if not JSON-ready
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                "INSERT INTO reviews (row_id, review) VALUES (?, ?)", (_row_id(review), text)
+            )
+
 
 # ------------------------------------------------------------------ MongoDB
 
@@ -293,7 +322,7 @@ def from_mongo(document: Mapping[str, Any]) -> Transaction:
 
 
 class MongoStore:
-    """Transactions and decisions in MongoDB, one document each, in the database "clear".
+    """Transactions, decisions and reviews in MongoDB, one document each, in the database "clear".
     scripts/load_transactions.py fills the transactions once; the app only reads them.
 
     Reads and single-document writes that fail on a network error are retried once by the
@@ -305,7 +334,8 @@ class MongoStore:
         self.client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=5000)
         self.transactions = self.client[database]["transactions"]
         self.decisions = self.client[database]["analyst_decisions"]
-        self.counters = self.client[database]["counters"]  # the next decision number, kept apart
+        self.reviews = self.client[database]["reviews"]
+        self.counters = self.client[database]["counters"]  # the next numbers, kept apart
 
     def alert_transaction(self, row_id: int, alert: Mapping[str, Any]) -> Transaction:
         document = self.transactions.find_one({"row_id": row_id}, {"_id": 0})
@@ -366,13 +396,34 @@ class MongoStore:
 
     def add_decision(self, decision: AnalystDecision) -> None:
         # A counter, not the time: two decisions in the same second still have an order.
+        self.decisions.insert_one({"seq": self._next("analyst_decisions"), **asdict(decision)})
+
+    def latest_review(self, row_id: int) -> Review | None:
+        return self.reviews.find_one({"row_id": row_id}, {"_id": 0, "seq": 0}, sort=[("seq", -1)])
+
+    def add_review(self, review: Mapping[str, Any]) -> None:
+        # Reviews are rare (each costs many model calls), so making sure of the index here is
+        # cheap; it does nothing once the index exists.
+        row_id = _row_id(review)  # refuse a bad review before it uses up a number
+        self.reviews.create_index([("row_id", 1), ("seq", -1)])
+        # A new dict: insert_one would add "_id" to the caller's document.
+        self.reviews.insert_one({"seq": self._next("reviews"), **review, "row_id": row_id})
+
+    def _next(self, name: str) -> int:
         counter = self.counters.find_one_and_update(
-            {"_id": "analyst_decisions"},
+            {"_id": name},
             {"$inc": {"next": 1}},
-            upsert=True,  # the first decision ever creates the counter
+            upsert=True,  # the first document ever creates the counter
             return_document=ReturnDocument.AFTER,
         )
-        self.decisions.insert_one({"seq": counter["next"], **asdict(decision)})
+        return counter["next"]
+
+
+def _row_id(review: Mapping[str, Any]) -> int:
+    row_id = review.get("row_id")
+    if isinstance(row_id, bool) or not isinstance(row_id, int):
+        raise TypeError("A review needs an integer row_id.")
+    return row_id
 
 
 def _datetime(value) -> datetime:

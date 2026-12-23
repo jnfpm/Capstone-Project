@@ -70,19 +70,22 @@ red-green colour-blind readers can tell them apart.
 |---|---|---|
 | Transactions (the model's subsample, 750,045 transfers, 1–10 Sep 2022) | MongoDB Atlas, `clear.transactions`; or the local files `aml/data/processed/sample/group/*.parquet` | No |
 | Analyst decisions | MongoDB Atlas, `clear.analyst_decisions`; or the local SQLite file `data/analyst_decisions.sqlite3` | No |
+| Completed agent reviews | MongoDB Atlas, `clear.reviews`; or the same local SQLite file | No |
 | What the model needs to score an alert's day, and the list of alerts | `aml/serving/` (meta, features and `alerts.parquet`, without labels) and `aml/models/txn_scorer.joblib` | Yes |
 | Regulation corpus | `agents/legislations/` | Yes |
 
-`agents/store.py` is the only code that reads or writes transactions and decisions.
+`agents/store.py` is the only code that reads or writes transactions, decisions and reviews.
 `make_store()` returns a `MongoStore` when `MONGODB_URI` is set and a `ParquetStore` (local
-Parquet files read with DuckDB, plus SQLite) when it is not. Both have the same six methods
+Parquet files read with DuckDB, plus SQLite) when it is not. Both have the same seven methods
 and return the same column names, so the agents and tools never know which one ran. The app
 makes one store per browser tab, in `st.session_state`.
 
 No label or sampling column (`Is Laundering`, `Attempt ID`, `Pattern Type`, `weight`,
 `seed_from`, ...) is stored in MongoDB: the loader copies only the fields listed in
 `store.MONGO_FIELDS`. Decisions are appended, never edited: the newest one is the current
-decision and the earlier ones stay as an audit trail.
+decision and the earlier ones stay as an audit trail. Completed reviews are kept the same way:
+the assistant reuses a saved review instead of paying for the model calls again, and reads it
+with `get_review` to answer follow-up questions (see `docs/ARCHITECTURE.md`, "Saved reviews").
 
 **Limitation.** The database holds the model's account-based subsample, not the full
 5-million-row dataset, which would not fit in the free tier's 512 MB. History is complete for
@@ -147,8 +150,8 @@ Streamlit Community Cloud runs the app from this GitHub repository, free.
 What to know:
 
 - The server's disk is reset on every deploy and reboot, and `aml/data/` is not in git. That is
-  why transactions and decisions live in Atlas: without `MONGODB_URI` the deployed app has no
-  history, and its decisions would be lost on the next reboot.
+  why transactions, decisions and reviews live in Atlas: without `MONGODB_URI` the deployed app
+  has no history, and its decisions and reviews would be lost on the next reboot.
 - An app nobody opens for twelve hours goes to sleep. Open it before a demonstration.
 - `packages.txt` lists the system packages Community Cloud installs before the app starts:
   `libgomp1`, the OpenMP library LightGBM needs on Linux.
