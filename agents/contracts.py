@@ -249,12 +249,15 @@ def _validate_turn(turn, speaker: AgentName, targets: set[int], evidence: Sequen
 def pending_findings(
     first: DefenseReply, rebuttal: ProsecutionRebuttal, evidence: Sequence[Evidence]
 ) -> set[int]:
-    """Validate the rebuttal and apply the stopping rule without another model call."""
+    """Validate the rebuttal and apply the stopping rule without another model call.
+
+    A skipped objection is not an error (validation run 3254461 v4): it stays out
+    of the final turn, since Defense has nothing new to answer, and the mediator
+    is told about it through unrebutted_objections.
+    """
     positions = {item.prosecution_finding: item.position for item in first.replies}
-    answered = _validate_turn(rebuttal, "prosecution", set(positions), evidence)
+    _validate_turn(rebuttal, "prosecution", set(positions), evidence)
     objections = {number for number, position in positions.items() if position != "agree"}
-    if objections - answered:
-        raise ValueError("Prosecution must answer every objection.")
 
     # A revision always needs review. A withdrawn point never needs another reply.
     return {
@@ -262,6 +265,12 @@ def pending_findings(
         if item.position == "revise"
         or (item.position == "maintain" and item.prosecution_finding in objections)
     }
+
+
+def unrebutted_objections(first: DefenseReply, rebuttal: ProsecutionRebuttal) -> set[int]:
+    """Defense objections (qualify or disagree) that the rebuttal did not answer."""
+    objections = {item.prosecution_finding for item in first.replies if item.position != "agree"}
+    return objections - {item.prosecution_finding for item in rebuttal.replies}
 
 
 def validate_final_response(

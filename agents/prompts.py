@@ -392,6 +392,7 @@ def build_mediator_prompt(
     stop_reason: str | None = None,
     *,
     unanswered: set[int] | None = None,
+    unrebutted: set[int] | None = None,
 ) -> str:
     """Provide the mediator with both positions, clearly separated from evidence."""
     arguments = _numbered_findings(prosecution)
@@ -414,6 +415,13 @@ def build_mediator_prompt(
         skipped = (
             f"Pending findings with no final defense response: {numbers}. "
             "Assess them from the turns above; the missing reply is not agreement.\n"
+        )
+    # The rebuttal may skip a defense objection (validation run 3254461 v4).
+    if unrebutted:
+        numbers = ", ".join(str(number) for number in sorted(unrebutted))
+        skipped += (
+            f"Defense objections with no prosecution rebuttal: {numbers}. "
+            "The prosecution's silence is not a concession.\n"
         )
     return (
         "Assess each numbered prosecution finding using the original evidence. "

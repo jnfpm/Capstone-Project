@@ -31,11 +31,17 @@ facts neither report cited. No turn can call investigation tools.
 1. **Defense reply** receives both reports and selects relevant Prosecution
    findings. It can agree, qualify or disagree. Silence never implies agreement.
 2. **Prosecution rebuttal** always follows a valid reply, even after agreement.
-   It sees only the selected findings and their replies. It must answer every
-   objection and may respond to agreements. Each turn has at least one entry.
+   It sees only the selected findings and their replies. It is asked to answer
+   every objection and may respond to agreements. Each turn has at least one entry.
 3. **Final Defense response** belongs to round two. It sees only pending
    findings with their original claim, reply and rebuttal. One call covers
    all pending points. The orchestrator decides which ones need a response.
+
+A skipped point does not stop the debate; a wrong one does. If the rebuttal
+skips an objection, or the final response skips a pending finding, the valid
+turns are kept and the mediator is told which points had no reply. Silence is
+never read as agreement or concession. Replies to unknown or closed findings,
+repeated findings and unknown evidence IDs are still rejected.
 
 | Prosecution | Defense agreed | Defense qualified or disagreed |
 |---|---|---|

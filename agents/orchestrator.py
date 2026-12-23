@@ -14,6 +14,7 @@ from agents.contracts import (
     MediatorResolution,
     ProsecutionRebuttal,
     pending_findings,
+    unrebutted_objections,
     validate_final_response,
     validate_mediation,
     validate_reply,
@@ -111,7 +112,10 @@ def run_debate(
                     evidence, result.prosecution, first, text_generator=text_generator
                 )
                 pending = pending_findings(first, rebuttal, evidence)
-                span.update(output=asdict(rebuttal), metadata={"pending": sorted(pending)})
+                span.update(output=asdict(rebuttal), metadata={
+                    "pending": sorted(pending),
+                    "unrebutted": sorted(unrebutted_objections(first, rebuttal)),
+                })
             result = replace(result, prosecution_rebuttal=rebuttal)
 
             if pending:

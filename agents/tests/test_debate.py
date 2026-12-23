@@ -90,8 +90,9 @@ class DebateTests(unittest.TestCase):
                 self.assertEqual(result.rounds_completed, 0)
                 self.assertEqual(generate.call_count, 1)
 
-    def test_prosecution_cannot_skip_objections_or_add_unmentioned_findings(self):
-        for points in ([(1, "maintain")], [(2, "withdraw")], [(1, "revise"), (2, "maintain"), (3, "withdraw")]):
+    def test_prosecution_cannot_add_unmentioned_findings(self):
+        # Skipping an objection is no longer a failure; answering an unmentioned finding still is.
+        for points in ([(1, "revise"), (2, "maintain"), (3, "withdraw")],):
             with self.subTest(points=points):
                 generate = Mock(side_effect=[
                     turn("defense", (1, "disagree"), (2, "qualify")),
