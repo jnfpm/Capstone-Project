@@ -352,6 +352,11 @@ MEDIATOR_SYSTEM_PROMPT = (
     # the text they would mean nothing to the analyst (validation run 3519372).
     "Write evidence keys such as E12 only in evidence_ids. Never write them in "
     "the assessment or open_questions text; describe the facts in words instead.\n"
+    # The reports already follow this rule (EVIDENCE_CHECK). In validation run
+    # 3519372 v2 the mediator stated who paid whom without citing the accounts.
+    "Each assessment cites, in its own evidence_ids, every transfer it describes: "
+    "the timestamp, the amount and currency, and for any statement of who paid "
+    "whom both endpoints (sender and recipient) of that transfer.\n"
     # Validation run 3519372 said the lookups were truncated but not what that
     # does to the figures the analyst reads.
     "If a history lookup was truncated or covers only part of the accounts, say "
