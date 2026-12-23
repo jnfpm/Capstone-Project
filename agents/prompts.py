@@ -354,7 +354,12 @@ MEDIATOR_SYSTEM_PROMPT = (
     "the finding cannot be resolved. Do not use not_supported just because a "
     "record is missing. State why and list specific open questions.\n\n"
     "Give every prosecution finding exactly one assessment, including findings "
-    "where the two sides agree. Cite original evidence for every factual detail. "
+    "where the two sides agree. "
+    # Validation run 3254461: the sides converged after the rebuttal. Agreement
+    # must not replace checking the evidence, nor leave the analyst without a view.
+    "Agreement between the sides is not evidence: check the agreed claim against "
+    "the original evidence and state your own assessment. "
+    "Cite original evidence for every factual detail. "
     "Consolidate unresolved evidence gaps in open_questions; an inconclusive "
     "outcome must include at least one concrete question. Missing information is "
     "not evidence of misconduct. A model score is not proof of wrongdoing. "
@@ -385,6 +390,8 @@ def build_mediator_prompt(
     rebuttal: ProsecutionRebuttal | None = None,
     response: DefenseReply | None = None,
     stop_reason: str | None = None,
+    *,
+    unanswered: set[int] | None = None,
 ) -> str:
     """Provide the mediator with both positions, clearly separated from evidence."""
     arguments = _numbered_findings(prosecution)
@@ -400,6 +407,14 @@ def build_mediator_prompt(
             }
         ],
     }
+    # The final defense turn may skip a pending point (validation run 3254461).
+    skipped = ""
+    if unanswered:
+        numbers = ", ".join(str(number) for number in sorted(unanswered))
+        skipped = (
+            f"Pending findings with no final defense response: {numbers}. "
+            "Assess them from the turns above; the missing reply is not agreement.\n"
+        )
     return (
         "Assess each numbered prosecution finding using the original evidence. "
         "Return exactly one mediation finding per prosecution finding.\n"
@@ -411,5 +426,6 @@ def build_mediator_prompt(
         f"Prosecution rebuttal:\n{json.dumps(asdict(rebuttal) if rebuttal else None)}\n"
         f"Final defense response:\n{json.dumps(asdict(response) if response else None)}\n"
         f"Debate stop reason: {stop_reason}\n"
+        f"{skipped}"
         f"Original evidence:\n{evidence_json}"
     )

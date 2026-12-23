@@ -121,8 +121,8 @@ def run_debate(
                         evidence, result.prosecution, first, rebuttal=rebuttal,
                         pending=pending, text_generator=text_generator,
                     )
-                    validate_final_response(final, pending, evidence)
-                    span.update(output=asdict(final))
+                    unanswered = validate_final_response(final, pending, evidence)
+                    span.update(output=asdict(final), metadata={"unanswered": sorted(unanswered)})
                 result = replace(result, defense_response=final, stop_reason="max_rounds_reached")
             else:
                 result = replace(result, stop_reason="no_pending_objections")

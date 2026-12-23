@@ -266,10 +266,16 @@ def pending_findings(
 
 def validate_final_response(
     response: DefenseReply, pending: set[int], evidence: Sequence[Evidence]
-) -> None:
-    """The last turn closes every pending thread exactly once."""
-    if _validate_turn(response, "defense", pending, evidence) != pending:
-        raise ValueError("Defense must answer every pending finding.")
+) -> set[int]:
+    """Check the last turn and return the pending findings it left unanswered.
+
+    Each reply must still target a pending finding once and cite real evidence.
+    A skipped point is not an error: in validation run 3254461 the sides had
+    already converged, Defense answered one of two pending points, and the whole
+    review stopped before the mediator. The mediator now assesses every finding
+    and is told which points had no final reply.
+    """
+    return pending - _validate_turn(response, "defense", pending, evidence)
 
 
 def validate_mediation(

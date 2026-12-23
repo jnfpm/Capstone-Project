@@ -20,6 +20,7 @@ from agents.contracts import (
     ReplyFinding,
     MediatorFinding,
     MediatorResolution,
+    pending_findings,
     validate_reply,
     validate_report,
     validate_mediation,
@@ -321,6 +322,11 @@ def generate_mediator_resolution(
     validate_report(prosecution, evidence)
     validate_report(defense, evidence)
     validate_reply(reply, prosecution, evidence)
+    # Points still open after the rebuttal that the final defense turn skipped.
+    unanswered = set()
+    if rebuttal is not None and response is not None:
+        answered = {item.prosecution_finding for item in response.replies}
+        unanswered = pending_findings(reply, rebuttal, evidence) - answered
     citations = _Citations(evidence, compact=text_generator is None)
     prompt = build_mediator_prompt(
         citations.for_prompt(prosecution), citations.for_prompt(defense),
@@ -328,6 +334,7 @@ def generate_mediator_resolution(
         citations.for_prompt(rebuttal) if rebuttal else None,
         citations.for_prompt(response) if response else None,
         stop_reason,
+        unanswered=unanswered,
     )
     if text_generator is not None:
         response = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)

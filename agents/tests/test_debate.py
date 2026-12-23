@@ -111,7 +111,8 @@ class DebateTests(unittest.TestCase):
 
     @patch("agents.orchestrator.create_mediator_resolution")
     def test_failed_final_turn_preserves_valid_work_without_mediation(self, mediate):
-        for bad in (RuntimeError("provider unavailable"), turn("defense", (1, "agree")),
+        # Skipping a pending point is no longer a failure; answering a closed one still is.
+        for bad in (RuntimeError("provider unavailable"),
                     turn("defense", (2, "agree"), (3, "agree"), (1, "agree"))):
             with self.subTest(bad=bad):
                 generate = Mock(side_effect=[
