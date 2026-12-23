@@ -308,8 +308,20 @@ def build_followup_prompt(
             thread["prosecution_rebuttal"] = asdict(latest[number])
         threads.append(thread)
 
+    # The one-reply example and "at least one reply" read as permission to skip points.
+    # In validation run 3254461 v2 the final defense answered one of two pending
+    # findings, validation rejected it, and the mediator never ran.
+    required = ""
+    if rebuttal is not None:
+        numbers = ", ".join(str(number) for number in targets)
+        required = (
+            f"Reply to every finding listed below, once each: {numbers}. "
+            "A response that skips one is rejected.\n\n"
+        )
+
     return (
         f"{_reply_format(speaker, targets[0])}"
+        f"{required}"
         f"Arguments under discussion:\n{json.dumps(threads, ensure_ascii=False)}\n\n"
         f"Original evidence:\n{evidence_json}"
     )
