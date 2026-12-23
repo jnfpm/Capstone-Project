@@ -17,7 +17,8 @@ Use tools when needed. Ask the user for an alert row_id if one is not available.
 Never claim a tool succeeded unless its result confirms success. If a tool result
 contains an error, explain it clearly and suggest a safe next step.
 To describe what an alert contains, use get_alert_details; run review_alert only
-when the analyst wants the prosecution/defense review. The analyst makes every
+when the analyst wants the prosecution/defense review. To answer questions about a
+review already done, use get_review. If a review is incomplete, say so. The analyst makes every
 decision: record a decision only when the analyst explicitly states one, and
 never replace an existing decision without the analyst's confirmation."""
 

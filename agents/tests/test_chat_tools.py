@@ -1,5 +1,6 @@
 """Offline tests for the chat assistant's application tools."""
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +12,16 @@ from agents import chat_tools, config
 from agents.case_context import CaseContext
 from agents.chat_agent import execute_tool
 from agents.chat_tools import make_chat_tools
-from agents.contracts import AgentReport, Evidence, Finding
+from agents.contracts import (
+    AgentReport,
+    DefenseReply,
+    Evidence,
+    Finding,
+    MediatorFinding,
+    MediatorResolution,
+    ProsecutionRebuttal,
+    ReplyFinding,
+)
 from agents.orchestrator import DebateResult
 from agents.service import AlertCase, AlertReview
 from agents.store import ParquetStore
@@ -33,25 +43,57 @@ def _fake_case(row_id=11):
     )
 
 
-def _fake_review(row_id=11):
+def _fake_review(row_id=11, *, failed_stage=None):
+    """A mediated review that ended after the prosecution rebuttal, as the orchestrator returns it.
+    With failed_stage, the debate stopped there: no mediation, as run_mediated_debate does."""
     finding = Finding(claim="A test claim.", evidence_ids=["alert-11-amount"])
+    reply = DefenseReply(
+        "defense", [ReplyFinding(1, "qualify", "Only one transfer.", ["alert-11-amount"])]
+    )
+    rebuttal = ProsecutionRebuttal(
+        "prosecution", [ReplyFinding(1, "withdraw", "Agreed, too little.", ["reg-1"])]
+    )
+    context = _fake_case(row_id).context
+    if failed_stage:
+        debate = DebateResult(
+            prosecution=AgentReport(agent="prosecution", findings=[finding]),
+            defense=AgentReport(agent="defense", findings=[finding]),
+            context=context,
+            defense_reply=reply,
+            rounds_completed=1,
+            stop_reason="error",
+            failed_stage=failed_stage,
+        )
+        mediation = None
+    else:
+        debate = DebateResult(
+            prosecution=AgentReport(agent="prosecution", findings=[finding]),
+            defense=AgentReport(agent="defense", findings=[finding]),
+            context=context,
+            defense_reply=reply,
+            prosecution_rebuttal=rebuttal,
+            rounds_completed=2,
+            stop_reason="no_pending_objections",
+        )
+        mediation = MediatorResolution(
+            "mediator",
+            [MediatorFinding(1, "not_supported", "One transfer.", ["alert-11-amount"], [])],
+        )
     return AlertReview(
         alert_id=str(row_id),
         score=0.9,
         reasons=("cross_border=1",),
-        debate=DebateResult(
-            prosecution=AgentReport(agent="prosecution", findings=[finding]),
-            defense=AgentReport(agent="defense", findings=[finding]),
-        ),
+        debate=debate,
+        defense_reply=reply,
+        mediation=mediation,
     )
 
 
 class _TempDecisionStore(unittest.TestCase):
-    """Give each test empty caches and its own decision database."""
+    """Give each test an empty case cache and its own decision and review database."""
 
     def setUp(self):
         chat_tools._CASE_CACHE.clear()
-        chat_tools._REVIEW_CACHE.clear()
         self.temp_dir = tempfile.TemporaryDirectory()
         db_path = Path(self.temp_dir.name) / "decisions.sqlite3"
         self.store = ParquetStore(files=(), decisions_path=db_path)
@@ -125,18 +167,63 @@ class AlertDetailsToolTests(_TempDecisionStore):
         self.assertEqual(build.call_count, 2)
 
 
-class ReviewCacheTests(_TempDecisionStore):
-    def test_second_review_of_same_alert_reuses_the_first(self):
+class SavedReviewTests(_TempDecisionStore):
+    def test_a_completed_review_is_saved_and_reused_without_model_calls(self):
         with patch("agents.service.review_alert", return_value=_fake_review()) as review:
             first = execute_tool("review_alert", {"row_id": 11}, self.tools)
             second = execute_tool("review_alert", {"row_id": 11}, self.tools)
 
         review.assert_called_once_with(11, store=self.store)
-        self.assertFalse(first["from_cache"])
-        self.assertTrue(second["from_cache"])
-        self.assertEqual(first["prosecution"], second["prosecution"])
+        self.assertTrue(first["complete"])
+        self.assertFalse(first["from_saved_review"])
+        self.assertTrue(second["from_saved_review"])
+        self.assertEqual(first["mediation"], second["mediation"])
 
-    def test_failed_review_is_not_cached(self):
+    def test_a_saved_review_outlives_a_restart(self):
+        with patch("agents.service.review_alert", return_value=_fake_review()):
+            execute_tool("review_alert", {"row_id": 11}, self.tools)
+        chat_tools._CASE_CACHE.clear()
+        restarted = make_chat_tools(self.store)  # a new tab, or the app after a reboot
+
+        with patch("agents.service.review_alert") as review:
+            again = execute_tool("review_alert", {"row_id": 11}, restarted)
+
+        review.assert_not_called()
+        self.assertTrue(again["from_saved_review"])
+
+    def test_the_review_keeps_both_debate_rounds_and_what_they_cite(self):
+        with patch("agents.service.review_alert", return_value=_fake_review()):
+            result = execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        self.assertEqual(result["defense_reply"][0]["position"], "qualify")
+        self.assertEqual(result["prosecution_rebuttal"][0]["position"], "withdraw")
+        self.assertEqual(result["defense_response"], [])  # skipped: nothing left pending
+        self.assertEqual(result["stop_reason"], "no_pending_objections")
+        self.assertEqual(result["rounds_completed"], 2)
+        # reg-1 is cited only in the rebuttal, and must still reach the analyst.
+        self.assertEqual(
+            {item["id"] for item in result["cited_evidence"]}, {"alert-11-amount", "reg-1"}
+        )
+        self.assertEqual(result["provider"], chat_tools.config.PROVIDER)
+        self.assertEqual(result["model"], chat_tools.config.MODEL)
+
+    def test_an_incomplete_debate_is_marked_and_never_saved(self):
+        with patch(
+            "agents.service.review_alert",
+            return_value=_fake_review(failed_stage="prosecution_rebuttal"),
+        ) as review:
+            first = execute_tool("review_alert", {"row_id": 11}, self.tools)
+            second = execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        self.assertFalse(first["complete"])
+        self.assertIn("prosecution_rebuttal", first["warning"])
+        self.assertEqual(first["mediation"], [])
+        self.assertEqual(first["defense_reply"][0]["position"], "qualify")  # valid turns stay
+        self.assertEqual(review.call_count, 2)  # nothing was saved, so it runs again
+        self.assertFalse(second["from_saved_review"])
+        self.assertIsNone(self.store.latest_review(11))
+
+    def test_a_failed_review_is_not_saved(self):
         with patch(
             "agents.service.review_alert",
             side_effect=[ValueError("not an alert"), _fake_review()],
@@ -145,8 +232,55 @@ class ReviewCacheTests(_TempDecisionStore):
             retried = execute_tool("review_alert", {"row_id": 11}, self.tools)
 
         self.assertEqual(failed, {"error": "not an alert"})
-        self.assertFalse(retried["from_cache"])
+        self.assertFalse(retried["from_saved_review"])
         self.assertEqual(review.call_count, 2)
+
+    def test_a_review_that_cannot_be_saved_is_still_shown(self):
+        with (
+            patch("agents.service.review_alert", return_value=_fake_review()),
+            patch.object(
+                self.store, "add_review", side_effect=sqlite3.OperationalError("disk full")
+            ),
+        ):
+            result = execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        self.assertTrue(result["complete"])  # the paid model calls are not thrown away
+        self.assertIn("could not be saved", result["warning"])
+
+
+class GetReviewToolTests(_TempDecisionStore):
+    def test_an_alert_never_reviewed_says_so_without_starting_a_review(self):
+        with patch("agents.service.review_alert") as review:
+            result = execute_tool("get_review", {"row_id": 11}, self.tools)
+
+        review.assert_not_called()
+        self.assertEqual(result["status"], "not_reviewed")
+
+    def test_returns_the_saved_review(self):
+        with patch("agents.service.review_alert", return_value=_fake_review()):
+            done = execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        result = execute_tool("get_review", {"row_id": 11}, self.tools)
+
+        self.assertEqual(result["status"], "found")
+        self.assertEqual(result["review"]["mediation"], done["mediation"])
+        self.assertEqual(result["review"]["reviewed_at"], done["reviewed_at"])
+
+    def test_alert_details_say_when_a_review_is_saved(self):
+        with patch("agents.service.build_alert_case", return_value=_fake_case()):
+            before = execute_tool("get_alert_details", {"row_id": 11}, self.tools)
+            with patch("agents.service.review_alert", return_value=_fake_review()):
+                execute_tool("review_alert", {"row_id": 11}, self.tools)
+            after = execute_tool("get_alert_details", {"row_id": 11}, self.tools)
+
+        self.assertFalse(before["review_available"])
+        self.assertTrue(after["review_available"])
+
+    def test_invalid_row_id_returns_an_error_result(self):
+        for row_id in ("11", True, None):
+            with self.subTest(row_id=row_id):
+                result = execute_tool("get_review", {"row_id": row_id}, self.tools)
+                self.assertIn("error", result)
 
 
 class RecordDecisionToolTests(_TempDecisionStore):

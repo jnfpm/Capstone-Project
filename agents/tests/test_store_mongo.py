@@ -5,14 +5,15 @@ import os
 
 import pandas as pd
 import pytest
-from conftest import ALICE, ANALYST, BOB, NOON, ROWS, alert
+from conftest import ALICE, BOB, NOON, ROWS, alert
+from test_store import review
 
 from agents.decisions import UNKNOWN_ANALYST, latest_decision, record_decision
 from agents.store import MongoStore, to_mongo
 
 URI = os.getenv("MONGODB_URI", "")  # config.py has loaded .env; conftest.py emptied only config's
 DATABASE = "clear_test"
-COLLECTIONS = ("transactions", "analyst_decisions", "counters")
+COLLECTIONS = ("transactions", "analyst_decisions", "reviews", "counters")
 pytestmark = pytest.mark.skipif(not URI, reason="MONGODB_URI is not set")
 
 WINDOW = (NOON - pd.Timedelta(hours=48), NOON)
@@ -95,3 +96,15 @@ def test_the_alert_list_gets_each_alerts_newest_decision_in_one_read(mongo):
     record_decision(2, "dismiss", "", mongo, analyst=ANALYST)
 
     assert mongo.current_decisions() == {1: "escalate", 2: "dismiss"}
+
+
+def test_a_saved_review_reads_back_unchanged_and_the_newest_is_current(mongo, parquet_store):
+    assert mongo.latest_review(1) is None
+
+    for store in (mongo, parquet_store):
+        store.add_review(review(1, "supported"))
+        store.add_review(review(1, "not_supported"))
+
+    assert mongo.latest_review(1) == review(1, "not_supported")
+    assert mongo.latest_review(1) == parquet_store.latest_review(1)  # both stores agree
+    assert mongo.reviews.count_documents({"row_id": 1}) == 2  # the earlier review stays

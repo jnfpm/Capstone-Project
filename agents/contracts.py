@@ -214,7 +214,8 @@ def validate_reply(
     if prosecution.agent != "prosecution":
         raise ValueError("reply requires a prosecution report.")
     validate_report(prosecution, evidence)
-    targets = set(range(1, len(prosecution.findings) + 1)) #create the range of evidences that defense can reply to
+    # Defense can reply to any original Prosecution finding, numbered from 1.
+    targets = set(range(1, len(prosecution.findings) + 1))
     _validate_turn(reply, "defense", targets, evidence)
 
 
