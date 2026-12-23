@@ -225,8 +225,16 @@ class ParquetStore:
             "row_id INTEGER NOT NULL, "
             "decision TEXT NOT NULL, "
             "note TEXT NOT NULL, "
-            "recorded_at TEXT NOT NULL)"
+            "recorded_at TEXT NOT NULL, "
+            "analyst TEXT NOT NULL DEFAULT '')"
         )
+        # A file made before analysts were recorded has no analyst column: add it. Its earlier
+        # decisions keep an empty analyst, shown as UNKNOWN_ANALYST.
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(analyst_decisions)")}
+        if "analyst" not in columns:
+            connection.execute(
+                "ALTER TABLE analyst_decisions ADD COLUMN analyst TEXT NOT NULL DEFAULT ''"
+            )
         connection.execute(  # one row per review: the document as JSON text
             "CREATE TABLE IF NOT EXISTS reviews ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -238,7 +246,7 @@ class ParquetStore:
     def latest_decision(self, row_id: int) -> AnalystDecision | None:
         with closing(self._connect()) as connection, connection:
             row = connection.execute(
-                "SELECT row_id, decision, note, recorded_at FROM analyst_decisions "
+                "SELECT row_id, decision, note, recorded_at, analyst FROM analyst_decisions "
                 "WHERE row_id = ? ORDER BY id DESC LIMIT 1",  # the newest row is the current one
                 (row_id,),
             ).fetchone()
@@ -255,9 +263,15 @@ class ParquetStore:
     def add_decision(self, decision: AnalystDecision) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute(
-                "INSERT INTO analyst_decisions (row_id, decision, note, recorded_at) "
-                "VALUES (?, ?, ?, ?)",
-                (decision.row_id, decision.decision, decision.note, decision.recorded_at),
+                "INSERT INTO analyst_decisions (row_id, decision, note, recorded_at, analyst) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    decision.row_id,
+                    decision.decision,
+                    decision.note,
+                    decision.recorded_at,
+                    decision.analyst,
+                ),
             )
 
     def latest_review(self, row_id: int) -> Review | None:
@@ -347,6 +361,8 @@ class MongoStore:
         return [from_mongo(document) for document in documents[:limit]], len(documents) > limit
 
     def latest_decision(self, row_id: int) -> AnalystDecision | None:
+        # A decision saved before analysts were recorded has no analyst field: the dataclass
+        # default (empty) fills it. New decisions store it, as add_decision saves every field.
         document = self.decisions.find_one(
             {"row_id": row_id}, {"_id": 0, "seq": 0}, sort=[("seq", -1)]
         )

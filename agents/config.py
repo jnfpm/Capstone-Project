@@ -58,7 +58,17 @@ DECISIONS_DB_PATH = Path(
     os.getenv("DECISIONS_DB_PATH", str(ROOT / "data" / "analyst_decisions.sqlite3"))
 )
 
-# Set: transactions, analyst decisions and reviews live in MongoDB Atlas (see agents/store.py).
+# The analysts who can sign in to the app, comma-separated. Each decision is saved with the
+# analyst's name. Picking a name is an identity label for the audit trail, not authentication.
+ANALYSTS = tuple(
+    name.strip()
+    for name in os.getenv("ANALYSTS", "Maiara,Joana,Mariana,Daniyal").split(",")
+    if name.strip()
+)
+if not ANALYSTS:
+    raise ValueError("ANALYSTS must list at least one analyst name.")
+
+# Set: transactions and analyst decisions live in MongoDB Atlas (see agents/store.py).
 # Empty: the local files under aml/data and DECISIONS_DB_PATH. Never print its value.
 MONGODB_URI = os.getenv("MONGODB_URI", "")
 

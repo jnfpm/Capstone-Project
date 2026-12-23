@@ -13,6 +13,7 @@ ROOT = str(Path(__file__).resolve().parents[2])
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
+import auth
 from styles import ICON_PATH, apply_branding
 
 from agents import tracing
@@ -29,16 +30,34 @@ apply_branding()
 # otherwise.
 if "store" not in st.session_state:
     st.session_state.store = make_store()
-    st.session_state.tools = make_chat_tools(st.session_state.store)
+    # The tools ask auth.current_analyst() whenever a decision is saved, so they follow a switch.
+    st.session_state.tools = make_chat_tools(st.session_state.store, auth.current_analyst)
 
-# The case page (pages/case.py) is opened from the Alerts page, so it is not in the menu.
-navigation = st.navigation(
-    [
+analyst = auth.current_analyst()
+if analyst is None:
+    # Until an analyst picks their name, the sign-in page is the only page, whatever the URL.
+    pages = [st.Page("pages/login.py", title="Sign in", icon=":material/person:", default=True)]
+else:
+    # The case page (pages/case.py) is opened from the Alerts page, so it is not in the menu.
+    pages = [
         st.Page("pages/alerts.py", title="Alerts", icon=":material/notifications:", default=True),
         st.Page("pages/dashboard.py", title="Dashboard", icon=":material/monitoring:"),
         st.Page("pages/assistant.py", title="Assistant", icon=":material/forum:"),
         st.Page("pages/case.py", title="Case", url_path="case", visibility="hidden"),
-    ],
-    position="top",  # Menu across the top. Use "sidebar" for the side menu.
-)
+    ]
+navigation = st.navigation(pages, position="top")  # Menu across the top; "sidebar" for the side.
+
+if analyst is not None:
+    _, account = st.columns([5, 1])
+    if account.button(
+        f"{analyst} · Switch",
+        icon=":material/account_circle:",
+        type="tertiary",
+        help="Choose another analyst. Your conversation with the assistant is cleared.",
+        key="switch_analyst",
+        width="stretch",
+    ):
+        auth.sign_out()
+        st.rerun()
+
 navigation.run()

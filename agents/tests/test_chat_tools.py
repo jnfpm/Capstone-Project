@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from agents import chat_tools
+from agents import chat_tools, config
 from agents.case_context import CaseContext
 from agents.chat_agent import execute_tool
 from agents.chat_tools import make_chat_tools
@@ -97,7 +97,9 @@ class _TempDecisionStore(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         db_path = Path(self.temp_dir.name) / "decisions.sqlite3"
         self.store = ParquetStore(files=(), decisions_path=db_path)
-        self.tools = make_chat_tools(self.store)
+        # Stands in for the app's session: a test changes self.analyst to switch analyst.
+        self.analyst = config.ANALYSTS[0]
+        self.tools = make_chat_tools(self.store, lambda: self.analyst)
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -325,6 +327,42 @@ class RecordDecisionToolTests(_TempDecisionStore):
             with self.subTest(arguments=arguments):
                 result = execute_tool("record_analyst_decision", arguments, self.tools)
                 self.assertIn("error", result)
+
+
+class DecisionAnalystTests(_TempDecisionStore):
+    """The decision is saved under the signed-in analyst, never a name the model gives."""
+
+    def record(self, **extra):
+        return execute_tool(
+            "record_analyst_decision",
+            {"row_id": 11, "decision": "escalate", "confirm_change": True, **extra},
+            self.tools,
+        )
+
+    def test_the_decision_is_saved_under_the_signed_in_analyst(self):
+        result = self.record()
+
+        self.assertEqual(result["decision"]["analyst"], self.analyst)
+        self.assertEqual(self.store.latest_decision(11).analyst, self.analyst)
+
+    def test_after_a_switch_the_next_decision_has_the_new_name(self):
+        self.record()
+        self.analyst = config.ANALYSTS[-1]  # the same tools, another analyst signed in
+
+        self.assertEqual(self.record()["decision"]["analyst"], config.ANALYSTS[-1])
+
+    def test_a_name_given_by_the_model_is_ignored(self):
+        result = self.record(analyst="Someone Else")
+
+        self.assertEqual(result["decision"]["analyst"], self.analyst)
+
+    def test_without_a_signed_in_analyst_nothing_is_saved(self):
+        self.analyst = None
+
+        result = self.record()
+
+        self.assertIn("No analyst is signed in", result["error"])
+        self.assertIsNone(self.store.latest_decision(11))
 
 
 if __name__ == "__main__":
