@@ -67,3 +67,7 @@ MONGODB_URI = os.getenv("MONGODB_URI", "")
 # Prompts and responses are recorded because the data is the synthetic IBM AML
 # dataset. Set TRACE_CONTENT=false to keep them out of traces (for real data).
 TRACE_CONTENT = os.getenv("TRACE_CONTENT", "true").strip().lower() not in ("false", "0", "no")
+
+# Development only: DEMO_REVIEW=true adds a "Run demo review" button to the case page.
+# It fills the review with made-up text (agents/demo_review.py) and makes no model calls.
+DEMO_REVIEW = os.getenv("DEMO_REVIEW", "false").strip().lower() in ("true", "1", "yes")

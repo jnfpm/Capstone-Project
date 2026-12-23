@@ -92,6 +92,46 @@ def _cached_alert_case(row_id: int, store: Store):
     return case
 
 
+def alert_case(row_id: int, store: Store):
+    """An alert's case without model calls, shared by the assistant and the case page.
+
+    Raises ToolExecutionError when the alert or its data cannot be loaded.
+    """
+    return _cached_alert_case(row_id, store)
+
+
+def saved_review(row_id: int):
+    """The review already run for this alert in this app, or None. Never calls a model."""
+    return _REVIEW_CACHE.get(row_id)
+
+
+def run_review(row_id: int, store: Store):
+    """Run the prosecution/defense/mediator review once and keep it for both the assistant
+    and the case page. Makes model calls only when no saved review exists.
+
+    Raises ToolExecutionError when the review cannot be completed.
+    """
+    result = _REVIEW_CACHE.get(row_id)
+    if result is not None:
+        return result
+    from agents.service import review_alert
+
+    try:
+        result = review_alert(row_id, store=store)
+    except (
+        *STORE_ERRORS,
+        AnthropicAPIError,
+        GoogleAPIError,
+        ImportError,
+        LookupError,
+        RuntimeError,
+        ValueError,
+    ) as error:
+        raise ToolExecutionError(str(error)) from error
+    _remember(_REVIEW_CACHE, row_id, result)
+    return result
+
+
 def _get_alert_details(store: Store, arguments: dict[str, object]) -> dict[str, object]:
     row_id = _row_id(arguments)
     case = _cached_alert_case(row_id, store)
@@ -146,6 +186,10 @@ def _cited_evidence(result) -> list[dict[str, object]]:
     return [asdict(item) for item in debate.context.evidence if item.id in ids]
 
 
+def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, object]:
+    row_id = _row_id(arguments)
+    from_cache = saved_review(row_id) is not None
+    result = run_review(row_id, store)
 def _review_document(row_id: int, result) -> dict[str, object]:
     """One review as a JSON-ready document: what the assistant reads and what the store keeps.
 
