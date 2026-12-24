@@ -157,6 +157,48 @@ class DebateTests(unittest.TestCase):
         mediate.assert_called_once()
         self.assertIs(result.mediation, mediate.return_value)
 
+    def test_mediator_assesses_findings_the_defense_skipped(self):
+        # Mediator plan, step 01: every original finding is assessed once, even if
+        # Defense never discussed it. Validation run 3519372 v2 did this live:
+        # Defense replied only to finding 1 of 3.
+        def mediation(*numbers):
+            return json.dumps({
+                "agent": "mediator",
+                "findings": [
+                    {"prosecution_finding": number, "outcome": "supported",
+                     "assessment": f"Finding {number} matches the record.",
+                     "evidence_ids": ["tx"], "open_questions": []}
+                    for number in numbers
+                ],
+                "open_questions": [],
+                "summary": "The findings match the records.",
+            })
+
+        debate = [
+            turn("defense", (1, "qualify")),
+            turn("prosecution", (1, "maintain")),
+            turn("defense", (1, "qualify")),
+        ]
+        # The first answer assesses only the discussed finding and is rejected; the
+        # second assesses all three and is accepted.
+        generate = Mock(side_effect=[*debate, mediation(1), mediation(1, 2, 3)])
+        result = run_mediated_debate(self.context, text_generator=generate)
+
+        self.assertEqual(result.debate.stop_reason, "max_rounds_reached")
+        self.assertEqual([r.prosecution_finding for r in result.debate.defense_reply.replies], [1])
+        self.assertIsNone(result.debate.failed_stage)
+        self.assertEqual(
+            [f.prosecution_finding for f in result.mediation.findings], [1, 2, 3]
+        )
+        self.assertEqual(generate.call_count, 5)
+        # The mediator sees the undiscussed findings, not only the debated one.
+        prompt = generate.call_args_list[3].args[1]
+        arguments = prompt.split("Prosecution arguments (not evidence):\n")[1].split("\n\n")[0]
+        self.assertEqual(
+            [item["claim"] for item in json.loads(arguments)],
+            ["Original 1", "Original 2", "Original 3"],
+        )
+
     def test_unexpected_code_error_is_visible(self):
         # A bug in our code should not look like a rejected model response.
         generate = Mock(side_effect=AttributeError("missing attribute"))
