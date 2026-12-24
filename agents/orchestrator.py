@@ -86,6 +86,34 @@ def review_case(
     return DebateResult(prosecution, defense, shared)
 
 
+# A rejected or failed turn is asked once more with the same prompt. In
+# validation run 3254461 v5 the defense reply cited E1718 in a packet of
+# E1 to E251. That one wrong key out of 65 rejected the turn, and the debate
+# stopped before the mediator. Mistakes like this vary from call to call.
+TURN_ATTEMPTS = 2
+
+
+def _attempt(stage, step):
+    """Run one model turn up to TURN_ATTEMPTS times and return its value.
+
+    step() makes the call, validates the answer and returns
+    (value, traced output or None, metadata).
+    Each attempt is its own traced step, so a trace shows the retry and the
+    exact error of the rejected answer. The last error is raised unchanged.
+    """
+    for attempt in range(1, TURN_ATTEMPTS + 1):
+        try:
+            with tracing.observation(stage, metadata={"attempt": attempt}) as span:
+                value, output, metadata = step()
+                if output is not None:
+                    span.update(output=asdict(output))
+                span.update(metadata={"attempt": attempt, **metadata})
+                return value
+        except TURN_ERRORS:
+            if attempt == TURN_ATTEMPTS:
+                raise
+
+
 def run_debate(
     context: CaseContext, *, text_generator: TextGenerator | None = None
 ) -> DebateResult:
@@ -97,36 +125,44 @@ def run_debate(
         # Save a turn only after validation. On failure the last valid result survives.
         stage = "defense_reply"
         try:
-            with tracing.observation(stage) as span:
+            def reply():
                 first = create_defense_reply(
                     context, result.prosecution, result.defense, text_generator=text_generator
                 )
                 validate_reply(first, result.prosecution, evidence)
-                span.update(output=asdict(first))
+                return first, first, {}
+
+            first = _attempt(stage, reply)
             result = replace(result, defense_reply=first, rounds_completed=1)
 
             # Prosecution always gets a turn, even when Defense agrees throughout.
             stage = "prosecution_rebuttal"
-            with tracing.observation(stage) as span:
+
+            def rebut():
                 rebuttal = generate_followup(
                     evidence, result.prosecution, first, text_generator=text_generator
                 )
                 pending = pending_findings(first, rebuttal, evidence)
-                span.update(output=asdict(rebuttal), metadata={
+                return (rebuttal, pending), rebuttal, {
                     "pending": sorted(pending),
                     "unrebutted": sorted(unrebutted_objections(first, rebuttal)),
-                })
+                }
+
+            rebuttal, pending = _attempt(stage, rebut)
             result = replace(result, prosecution_rebuttal=rebuttal)
 
             if pending:
                 stage = "defense_response"
-                with tracing.observation(stage) as span:
+
+                def respond():
                     final = generate_followup(
                         evidence, result.prosecution, first, rebuttal=rebuttal,
                         pending=pending, text_generator=text_generator,
                     )
                     unanswered = validate_final_response(final, pending, evidence)
-                    span.update(output=asdict(final), metadata={"unanswered": sorted(unanswered)})
+                    return final, final, {"unanswered": sorted(unanswered)}
+
+                final = _attempt(stage, respond)
                 result = replace(result, defense_response=final, stop_reason="max_rounds_reached")
             else:
                 result = replace(result, stop_reason="no_pending_objections")
@@ -142,10 +178,6 @@ def run_debate(
             "failed_stage": result.failed_stage,
         })
         return result
-
-
-# One retry: the mediator is one call, while the debate before it is up to 17.
-MEDIATOR_ATTEMPTS = 2
 
 
 @dataclass(frozen=True)
@@ -168,20 +200,19 @@ def run_mediated_debate(
     if debate.stop_reason == "error":
         return MediatedDebateResult(debate, None)
     context = debate.context or context
-    for attempt in range(1, MEDIATOR_ATTEMPTS + 1):
-        try:
-            # Each attempt is its own step, so a trace shows the retry.
-            with tracing.observation("mediator", metadata={"attempt": attempt}):
-                mediation = create_mediator_resolution(
-                    context, debate, text_generator=text_generator
-                )
-                validate_mediation(
-                    mediation, debate.prosecution, debate.defense, debate.defense_reply,
-                    context.evidence,
-                )
-        except TURN_ERRORS:
-            # Same rule as the debate: never pass provider messages or a
-            # rejected answer to the analyst. The trace records the error.
-            continue
-        return MediatedDebateResult(debate, mediation)
-    return MediatedDebateResult(replace(debate, failed_stage="mediator"), None)
+
+    def mediate():
+        mediation = create_mediator_resolution(context, debate, text_generator=text_generator)
+        validate_mediation(
+            mediation, debate.prosecution, debate.defense, debate.defense_reply,
+            context.evidence,
+        )
+        # Its model-call step already records the answer, as before.
+        return mediation, None, {}
+
+    try:
+        # Same rule as the debate turns: one more attempt, and never pass provider
+        # messages or a rejected answer to the analyst. The trace records the error.
+        return MediatedDebateResult(debate, _attempt("mediator", mediate))
+    except TURN_ERRORS:
+        return MediatedDebateResult(replace(debate, failed_stage="mediator"), None)

@@ -15,8 +15,9 @@ All debate turns and the mediator receive that combined case. Access it through
 The service runs a mediated debate by default. Use `mediate=False` for two
 independent investigations only. A successful live investigation uses up to
 six model calls per role before drafting, including the closing response.
-Two drafts and two edits bring the maximum to 16, then two or three debate calls
-and one mediation bring it to at most 20. Chat calls and SDK retries are separate.
+Two drafts and two edits bring the maximum to 16. Two or three debate turns and
+one mediation follow, and each of them may be asked a second time (see below), so
+the maximum is 24. Chat calls and SDK retries are separate.
 
 Offline scripts that inject a two-argument `text_generator` keep the original
 fixed-packet workflow and do not call investigation providers. To test the
@@ -60,8 +61,14 @@ Absent turns are `None`. Both successful paths complete two rounds.
 - `no_pending_objections` skips only the final Defense response.
 - `max_rounds_reached` means Defense completed its final response.
 - `error` preserves validated turns, `failed_stage` and `rounds_completed`.
-  An invalid answer is never sent back for correction. Automatic mediation
-  is skipped. Initial report and mediator failures still propagate separately.
+  Automatic mediation is skipped. Initial report failures still propagate separately.
+
+A rejected or failed turn is asked once more with the same prompt; the mediator
+follows the same rule. In validation run 3254461 v5 one made-up evidence key out
+of 65 rejected the defense reply and stopped the debate. The rejected answer is
+never sent back for correction, and `error` means both attempts failed. Each
+attempt is its own step in the trace, with its number and, if rejected, the
+exact validation message.
 
 `run_mediated_debate()` adds one assessment call after a successful debate.
 The mediator receives all turns and both reports. It assesses every original
@@ -170,7 +177,7 @@ print(result.defense)
 ```
 
 The prepared-data service includes both debate rounds and the mediator assessment by
-default (up to 20 provider calls). Use `mediate=False` to request only the two
+default (up to 24 provider calls). Use `mediate=False` to request only the two
 independent reports:
 
 ```python
