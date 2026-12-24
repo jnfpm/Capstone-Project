@@ -72,6 +72,8 @@ class MediatorTests(unittest.TestCase):
                     open_questions=["What other transaction context is available?"],
                 )
             ],
+            open_questions=["Who owns the accounts?"],
+            summary="The transfer is recorded, but its broader meaning is unresolved.",
         )
 
     def test_accepts_inconclusive_outcome_with_an_open_question(self):
@@ -85,10 +87,7 @@ class MediatorTests(unittest.TestCase):
 
     def test_rejects_inconclusive_outcome_without_open_questions(self):
         finding = self.resolution.findings[0]
-        resolution = MediatorResolution(
-            agent="mediator",
-            findings=[replace(finding, open_questions=[])],
-        )
+        resolution = replace(self.resolution, findings=[replace(finding, open_questions=[])])
 
         with self.assertRaisesRegex(ValueError, "must identify an open question"):
             validate_mediation(
@@ -152,6 +151,8 @@ class MediatorTests(unittest.TestCase):
                             "open_questions": ["What was the payment's documented purpose?"],
                         }
                     ],
+                    "open_questions": ["Who owns the accounts?"],
+                    "summary": "The transfer is supported; the allegation is not resolved.",
                 }
             )
 
@@ -164,9 +165,78 @@ class MediatorTests(unittest.TestCase):
         )
 
         self.assertEqual(result.findings[0].outcome, "inconclusive")
+        self.assertEqual(result.open_questions, ["Who owns the accounts?"])
+        self.assertEqual(
+            result.summary, "The transfer is supported; the allegation is not resolved."
+        )
         self.assertIn("Do not decide guilt", captured["system"])
         self.assertIn("Prosecution arguments (not evidence)", captured["user"])
         self.assertIn("Original evidence:", captured["user"])
+
+    def test_requires_a_case_summary(self):
+        # Validation runs 3519372 v2 and 3254461 v6 gave no view of the whole case.
+        for summary in ("", "   "):
+            with self.subTest(summary=summary):
+                with self.assertRaisesRegex(ValueError, "needs a case summary"):
+                    validate_mediation(
+                        replace(self.resolution, summary=summary),
+                        self.prosecution, self.defense, self.reply, self.evidence,
+                    )
+
+    def test_rejects_blank_case_open_question(self):
+        with self.assertRaisesRegex(ValueError, "invalid case open question"):
+            validate_mediation(
+                replace(self.resolution, open_questions=[" "]),
+                self.prosecution, self.defense, self.reply, self.evidence,
+            )
+
+    def test_rejects_a_response_without_summary_or_case_questions(self):
+        # The parser checks the whole shape before anything reaches the analyst.
+        answer = {
+            "agent": "mediator",
+            "findings": [{
+                "prosecution_finding": 1, "outcome": "supported",
+                "assessment": "Recorded.", "evidence_ids": ["tx-1"], "open_questions": [],
+            }],
+            "open_questions": [],
+            "summary": "Supported.",
+        }
+        for missing in ("summary", "open_questions"):
+            with self.subTest(missing=missing):
+                partial = {key: value for key, value in answer.items() if key != missing}
+                with self.assertRaisesRegex(ValueError, "must contain agent"):
+                    generate_mediator_resolution(
+                        self.evidence, self.prosecution, self.defense, self.reply,
+                        text_generator=lambda system, user, body=partial: json.dumps(body),
+                    )
+
+    def test_prompt_separates_case_questions_and_recommendations(self):
+        captured = {}
+
+        def fake_generator(system_prompt, user_prompt):
+            captured["system"] = system_prompt
+            captured["user"] = user_prompt
+            return json.dumps({
+                "agent": "mediator",
+                "findings": [{
+                    "prosecution_finding": 1, "outcome": "supported",
+                    "assessment": "Recorded.", "evidence_ids": ["tx-1"], "open_questions": [],
+                }],
+                "open_questions": [],
+                "summary": "Supported.",
+            })
+
+        generate_mediator_resolution(
+            self.evidence, self.prosecution, self.defense, self.reply,
+            text_generator=fake_generator,
+        )
+        self.assertIn("the decision to act belongs to the analyst", captured["system"])
+        self.assertIn("once in the top-level open_questions", captured["system"])
+        self.assertIn("The summary adds no new facts", captured["system"])
+        example = json.loads(
+            captured["user"].split("Response format:\n")[1].split("\n\n")[0]
+        )
+        self.assertEqual(list(example), ["agent", "findings", "open_questions", "summary"])
 
     def test_mediated_entrypoint_keeps_debate_and_resolution_separate(self):
         debate = DebateResult(

@@ -120,6 +120,11 @@ def review(row_id: int, *, mediate: bool = True) -> None:
             print(f"   Evidence: {', '.join(finding.evidence_ids)}")
             for question in finding.open_questions:
                 print(f"   Open question: {question}")
+        if result.mediation.open_questions:
+            print("\nOPEN QUESTIONS FOR THE CASE")
+            for question in result.mediation.open_questions:
+                print(f"- {question}")
+        print(f"\nMEDIATOR SUMMARY\n{result.mediation.summary}")
 
 
 def main() -> None:

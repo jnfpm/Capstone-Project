@@ -351,8 +351,12 @@ def generate_mediator_resolution(
         payload = json.loads(response)
     except json.JSONDecodeError as error:
         raise ValueError("The mediator response was not valid JSON.") from error
-    if not isinstance(payload, dict) or set(payload) != {"agent", "findings"}:
-        raise ValueError("The mediator response must contain agent and findings.")
+    if not isinstance(payload, dict) or set(payload) != {
+        "agent", "findings", "open_questions", "summary"
+    }:
+        raise ValueError(
+            "The mediator response must contain agent, findings, open_questions and summary."
+        )
     if payload["agent"] != "mediator" or not isinstance(payload["findings"], list):
         raise ValueError("The mediator response requires agent='mediator' and a findings list.")
 
@@ -377,6 +381,17 @@ def generate_mediator_resolution(
             raise ValueError(f"Mediator finding {number} open_questions must be a list.")
         findings.append(MediatorFinding(**item))
 
-    resolution = MediatorResolution(agent="mediator", findings=citations.restore(findings))
+    if not isinstance(payload["summary"], str):
+        raise ValueError("The mediator summary must be text.")
+    if not isinstance(payload["open_questions"], list) or not all(
+        isinstance(value, str) for value in payload["open_questions"]
+    ):
+        raise ValueError("The mediator open_questions must be a list of strings.")
+    resolution = MediatorResolution(
+        agent="mediator",
+        findings=citations.restore(findings),
+        open_questions=payload["open_questions"],
+        summary=payload["summary"],
+    )
     validate_mediation(resolution, prosecution, defense, reply, evidence)
     return resolution

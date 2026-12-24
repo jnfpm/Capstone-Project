@@ -83,6 +83,17 @@ the opposite. Missing or conflicting evidence is `inconclusive`, and that
 outcome must name at least one open question. The mediator does not determine
 guilt, innocence or whether an investigation should close.
 
+When a finding is an overall assessment or recommendation, such as "further
+review is warranted", the mediator rates only the facts and limitations it
+relies on and says that the decision to act belongs to the analyst.
+
+`MediatorResolution` also has case-level fields. `open_questions` holds the
+questions that apply to the whole case (ownership, purpose of the transfers,
+fuller history) once; a finding's own `open_questions` hold only questions
+specific to it. `summary` is two to four sentences on the outcomes, with no
+new facts (no amounts, dates or accounts) and no recommendation to file,
+escalate or close. Both are required, and validation rejects an empty summary.
+
 The JSON schema and citation/target checks are in `contracts.py`; mediator
 instructions and prompt construction are in `prompts.py`; parsing and model
 generation are in `llm.py`; `mediator.py` connects them to the debate result.

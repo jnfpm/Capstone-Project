@@ -114,6 +114,8 @@ class ReviewAlertTests(unittest.TestCase):
                                 "open_questions": ["What additional record is available?"],
                             }
                         ],
+                        "open_questions": [],
+                        "summary": "The evidence does not resolve the claim.",
                     }
                 )
             if '"replies": [' in user_prompt:

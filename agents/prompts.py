@@ -360,15 +360,14 @@ MEDIATOR_SYSTEM_PROMPT = (
     "Agreement between the sides is not evidence: check the agreed claim against "
     "the original evidence and state your own assessment. "
     "Cite original evidence for every factual detail. "
-    "Consolidate unresolved evidence gaps in open_questions; an inconclusive "
-    "outcome must include at least one concrete question. Missing information is "
+    "Missing information is "
     "not evidence of misconduct. A model score is not proof of wrongdoing. "
     "When legal sources are supplied, check their effective date and legal status, "
     "and do not apply later law retroactively.\n\n"
     # Short keys such as E12 are translated back only inside evidence_ids. In
     # the text they would mean nothing to the analyst (validation run 3519372).
     "Write evidence keys such as E12 only in evidence_ids. Never write them in "
-    "the assessment or open_questions text; describe the facts in words instead.\n"
+    "the assessment, open_questions or summary text; describe the facts in words instead.\n"
     # The reports already follow this rule (EVIDENCE_CHECK). In validation run
     # 3519372 v2 the mediator stated who paid whom without citing the accounts.
     "Each assessment cites, in its own evidence_ids, every transfer it describes: "
@@ -378,7 +377,29 @@ MEDIATOR_SYSTEM_PROMPT = (
     # does to the figures the analyst reads.
     "If a history lookup was truncated or covers only part of the accounts, say "
     "that any counts or totals drawn from it are partial, and name the records "
-    "the analyst still needs to check. Return only the requested JSON."
+    "the analyst still needs to check.\n"
+    # In validation runs 3519372 v2 and 3254461 v6 the last finding was "further
+    # review is warranted" and was rated supported, which reads as the mediator
+    # endorsing action. In 3519372 the mediator itself called it a recommendation.
+    "Some prosecution findings are an overall assessment or a recommendation, "
+    "for example that further review is warranted. Whether to act on it is not a "
+    "fact the evidence can prove. Rate only the factual statements and stated "
+    "limitations the finding relies on, and say in the assessment that the "
+    "decision to act belongs to the analyst.\n"
+    # The same runs asked about ownership and purpose under every finding.
+    "Put questions that apply to the whole case, such as account ownership, the "
+    "purpose of the transfers or fuller transaction history, once in the "
+    "top-level open_questions. A finding's own open_questions hold only questions "
+    "specific to that finding. Never repeat a question, even reworded, in another "
+    "finding or at the top level. An inconclusive finding still names at least "
+    "one question specific to it.\n"
+    # Until now the analyst got only per-finding outcomes, with no view of the case.
+    "After the findings, write summary: two to four sentences for the analyst on "
+    "which findings the evidence supports, where it is limited or disputed, and "
+    "what remains open. The summary adds no new facts: do not state amounts, "
+    "dates or accounts in it, since those belong in the cited assessments. It "
+    "does not decide guilt or innocence and does not recommend filing, escalating "
+    "or closing the case. Return only the requested JSON."
 )
 
 
@@ -404,9 +425,11 @@ def build_mediator_prompt(
                 "outcome": "inconclusive",
                 "assessment": "The supplied evidence does not resolve this claim.",
                 "evidence_ids": ["exact-evidence-id"],
-                "open_questions": ["What additional record would resolve the gap?"],
+                "open_questions": ["What record specific to this finding would resolve the gap?"],
             }
         ],
+        "open_questions": ["What question applies to the whole case?"],
+        "summary": "Two to four sentences on the outcomes above, with no new facts.",
     }
     # The final defense turn may skip a pending point (validation run 3254461).
     skipped = ""
@@ -425,7 +448,8 @@ def build_mediator_prompt(
         )
     return (
         "Assess each numbered prosecution finding using the original evidence. "
-        "Return exactly one mediation finding per prosecution finding.\n"
+        "Return exactly one mediation finding per prosecution finding, then the "
+        "case-level open_questions and summary.\n"
         f"Response format:\n{json.dumps(example)}\n\n"
         f"Prosecution arguments (not evidence):\n{json.dumps(arguments, ensure_ascii=False)}\n\n"
         f"Independent defense report (not evidence):\n"

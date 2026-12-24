@@ -1,7 +1,7 @@
 """Shared evidence and response types used by the agents."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 # Keep evidence sources consistent across all agent responses.
@@ -116,6 +116,11 @@ class MediatorResolution:
 
     agent: Literal["mediator"]
     findings: list[MediatorFinding]
+    # Questions for the whole case, asked once instead of under every finding
+    # (validation runs 3519372 v2 and 3254461 v6 repeated them per finding).
+    open_questions: list[str] = field(default_factory=list)
+    # A short case-level synthesis of the outcomes above, for the analyst.
+    summary: str = ""
 
 
 # Keep target range checks in Python: Anthropic structured outputs reject the
@@ -201,8 +206,11 @@ MEDIATION_JSON_SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        # Written after the findings, so the model assesses each point first.
+        "open_questions": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string", "minLength": 1},
     },
-    "required": ["agent", "findings"],
+    "required": ["agent", "findings", "open_questions", "summary"],
     "additionalProperties": False,
 }
 
@@ -351,6 +359,13 @@ def validate_mediation(
 
     if seen_targets != expected_targets:
         raise ValueError("mediation must assess every prosecution finding.")
+    if not isinstance(resolution.summary, str) or not resolution.summary.strip():
+        raise ValueError("mediation needs a case summary.")
+    if not isinstance(resolution.open_questions, list) or any(
+        not isinstance(question, str) or not question.strip()
+        for question in resolution.open_questions
+    ):
+        raise ValueError("mediation has an invalid case open question.")
 
 
 def validate_report(report: AgentReport, evidence: Sequence[Evidence]) -> None:

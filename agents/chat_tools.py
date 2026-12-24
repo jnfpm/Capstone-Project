@@ -196,6 +196,10 @@ def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, objec
             if result.mediation is not None
             else []
         ),
+        "mediation_open_questions": (
+            result.mediation.open_questions if result.mediation is not None else []
+        ),
+        "mediation_summary": result.mediation.summary if result.mediation is not None else None,
     }
 
 
