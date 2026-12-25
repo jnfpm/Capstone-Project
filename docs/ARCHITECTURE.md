@@ -36,6 +36,7 @@ the store only keeps it. `agents/tracing.py` sends traces to Langfuse when its k
 | `latest_decision(row_id)` | The newest decision for the alert, or `None`. |
 | `current_decisions()` | The newest decision of every alert that has one, in one read, for the alert list's statuses. |
 | `add_decision(decision)` | Appends a decision. Nothing is edited or deleted. |
+| `decision_history()` | Every decision ever saved, oldest first, including replaced ones, for the Analyst activity dashboard. |
 | `latest_review(row_id)` | The newest completed review of the alert, as a JSON document, or `None`. |
 | `add_review(review)` | Appends a completed review, keyed by its `row_id`. Nothing is edited or deleted. |
 

@@ -140,6 +140,22 @@ def test_an_invalid_decision_is_refused_and_nothing_is_stored(
     assert latest_decision(1, parquet_store) is None
 
 
+def test_the_history_lists_every_decision_oldest_first_including_replaced_ones(parquet_store):
+    assert parquet_store.decision_history() == []
+
+    record_decision(1, "needs_more_info", "first", parquet_store, analyst=ANALYST)
+    record_decision(2, "dismiss", "", parquet_store, analyst=ANALYST)
+    record_decision(1, "escalate", "second", parquet_store, analyst=ANALYST)
+
+    history = parquet_store.decision_history()
+    assert [(d.row_id, d.decision, d.note) for d in history] == [
+        (1, "needs_more_info", "first"),
+        (2, "dismiss", ""),
+        (1, "escalate", "second"),
+    ]
+    assert {d.analyst for d in history} == {ANALYST}
+
+
 # ------------------------------------------------------------------ who decided
 
 

@@ -98,6 +98,10 @@ class Store(Protocol):
         """Append, never edit: the newest decision is the current one."""
         ...
 
+    def decision_history(self) -> list[AnalystDecision]:
+        """Every decision ever saved, oldest first, including replaced ones: the dashboard
+        counts the decisions made in a period, not only each alert's current one."""
+        ...
     def latest_review(self, row_id: int) -> Review | None:
         """The newest completed review of the alert, or None if it was never reviewed."""
         ...
@@ -260,6 +264,14 @@ class ParquetStore:
             ).fetchall()
         return {int(row_id): decision for row_id, decision in rows}
 
+    def decision_history(self) -> list[AnalystDecision]:
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                "SELECT row_id, decision, note, recorded_at, analyst FROM analyst_decisions "
+                "ORDER BY id"  # the order they were saved in, as MongoStore orders by seq
+            ).fetchall()
+        return [AnalystDecision(*row) for row in rows]
+
     def add_decision(self, decision: AnalystDecision) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute(
@@ -377,6 +389,10 @@ class MongoStore:
             int(document["_id"]): document["decision"]
             for document in self.decisions.aggregate(newest_first)
         }
+
+    def decision_history(self) -> list[AnalystDecision]:
+        documents = self.decisions.find({}, {"_id": 0, "seq": 0}).sort("seq", 1)
+        return [AnalystDecision(**document) for document in documents]
 
     def add_decision(self, decision: AnalystDecision) -> None:
         # A counter, not the time: two decisions in the same second still have an order.

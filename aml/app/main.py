@@ -39,12 +39,22 @@ if analyst is None:
     pages = [st.Page("pages/login.py", title="Sign in", icon=":material/person:", default=True)]
 else:
     # The case page (pages/case.py) is opened from the Alerts page, so it is not in the menu.
-    pages = [
-        st.Page("pages/alerts.py", title="Alerts", icon=":material/notifications:", default=True),
-        st.Page("pages/dashboard.py", title="Dashboard", icon=":material/monitoring:"),
-        st.Page("pages/assistant.py", title="Assistant", icon=":material/forum:"),
-        st.Page("pages/case.py", title="Case", url_path="case", visibility="hidden"),
-    ]
+    # In the top menu, the pages under "" come first; each named section is a dropdown.
+    pages = {
+        "": [
+            st.Page(
+                "pages/alerts.py", title="Alerts", icon=":material/notifications:", default=True
+            ),
+            st.Page("pages/assistant.py", title="Assistant", icon=":material/forum:"),
+            st.Page("pages/case.py", title="Case", url_path="case", visibility="hidden"),
+        ],
+        "Dashboards": [
+            st.Page("pages/activity.py", title="Analyst activity", icon=":material/group:"),
+            st.Page(
+                "pages/transactions.py", title="Transactions", icon=":material/monitoring:"
+            ),
+        ],
+    }
 navigation = st.navigation(pages, position="top")  # Menu across the top; "sidebar" for the side.
 
 if analyst is not None:
