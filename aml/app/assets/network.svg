@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 480" fill="none">
+  <style>
+    /* Each wave moves around the central meeting point. */
+    @media (prefers-reduced-motion: no-preference) {
+      .ribbon { animation: swell 8s ease-in-out infinite alternate; }
+      .second { animation-delay: -7s; animation-duration: 10s; }
+      .light { animation: travel 7s linear infinite; }
+      .halo { animation: breathe 4s ease-in-out infinite alternate; }
+    }
+    @keyframes swell { from { transform: scaleY(.88) } to { transform: scaleY(1.12) } }
+    @keyframes travel { to { stroke-dashoffset: -1 } }
+    @keyframes breathe { from { opacity: .46 } to { opacity: .95 } }
+  </style>
+  <defs>
+    <linearGradient id="ink">
+      <stop stop-color="#b075ff" stop-opacity=".2"/>
+      <stop offset=".6" stop-color="#9653fa" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#7436ed" stop-opacity=".9"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#c096ff"/>
+      <stop offset="1" stop-color="#e9ceff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glass" x2="1" y2=".6">
+      <stop stop-color="#f8eeff"/>
+      <stop offset=".28" stop-color="#cfadff"/>
+      <stop offset=".52" stop-color="#fff"/>
+      <stop offset=".73" stop-color="#ad79fc"/>
+      <stop offset="1" stop-color="#efe4ff"/>
+    </linearGradient>
+    <path id="strand" d="M-830 -125 C-590 -280 -540 155 -347 51 S-185 -30 0 0" stroke="url(#ink)"/>
+    <g id="wave">
+      <use href="#strand" transform="scale(1 1.000)"/>
+      <use href="#strand" transform="scale(1 0.917)"/>
+      <use href="#strand" transform="scale(1 0.833)"/>
+      <use href="#strand" transform="scale(1 0.750)"/>
+      <use href="#strand" transform="scale(1 0.667)"/>
+      <use href="#strand" transform="scale(1 0.583)"/>
+      <use href="#strand" transform="scale(1 0.500)"/>
+      <use href="#strand" transform="scale(1 0.417)"/>
+      <use href="#strand" transform="scale(1 0.333)"/>
+      <use href="#strand" transform="scale(1 0.250)"/>
+      <use href="#strand" transform="scale(1 0.167)"/>
+      <use href="#strand" transform="scale(1 0.083)"/>
+      <use href="#strand" transform="scale(1 0.000)"/>
+      <use href="#strand" transform="scale(1 -0.083)"/>
+      <use href="#strand" transform="scale(1 -0.167)"/>
+      <use href="#strand" transform="scale(1 -0.250)"/>
+      <use href="#strand" transform="scale(1 -0.333)"/>
+      <use href="#strand" transform="scale(1 -0.417)"/>
+      <use href="#strand" transform="scale(1 -0.500)"/>
+      <use href="#strand" transform="scale(1 -0.583)"/>
+      <use href="#strand" transform="scale(1 -0.667)"/>
+      <use href="#strand" transform="scale(1 -0.750)"/>
+      <use href="#strand" transform="scale(1 -0.833)"/>
+      <use href="#strand" transform="scale(1 -0.917)"/>
+    </g>
+    <g id="bank" stroke="#6b3fde" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+      <circle r="34" fill="#fcf9f2" stroke-width="2"/>
+      <path d="M-16 -5 L0 -15 16 -5 Z M-11 0v10 M0 0v10 M11 0v10 M-16 15h32"/>
+    </g>
+    <g id="side">
+      <g class="ribbon"><use href="#wave"/></g>
+      <g transform="skewX(21) scale(1 .72)" opacity=".65">
+        <g class="ribbon second"><use href="#wave"/></g>
+      </g>
+      <!-- Transaction paths connect the accounts to the shared analysis. -->
+      <g stroke="#ad80f4" stroke-width="1.4" opacity=".8">
+        <path d="M-810 -16 -750 -71 -692 -152 -591 -105 -528 -30 -579 66 -621 108 -752 89 -664 177 -539 133 -457 162 -368 106 M-750 -71 -591 -105 -698 19 -528 -30 -692 -152 M-698 19 -621 108 -539 133 -579 66 -698 19 -752 89"/>
+      </g>
+      <g fill="#a06ae9">
+        <circle cx="-750" cy="-71" r="5"/><circle cx="-692" cy="-152" r="5"/>
+        <circle cx="-698" cy="19" r="5"/><circle cx="-579" cy="66" r="5"/>
+        <circle cx="-752" cy="89" r="5"/><circle cx="-664" cy="177" r="5"/>
+        <circle cx="-539" cy="133" r="5"/><circle cx="-457" cy="162" r="5"/>
+        <circle cx="-368" cy="106" r="5"/>
+      </g>
+      <path id="route" d="M-591 -105 Q-489 61 -345 25 T-96 0" stroke="#9961f2" stroke-width="6"/>
+      <path class="light" d="M-591 -105 Q-489 61 -345 25 T-96 0" pathLength="1"
+            stroke="white" stroke-width="10" stroke-linecap="round" stroke-dasharray=".001 .499"/>
+      <use href="#bank" x="-591" y="-105"/>
+      <use href="#bank" x="-621" y="108"/>
+    </g>
+    <!-- Repeat one cut-glass chevron to form the four corners of the CLEAR mark. -->
+    <g id="facet" stroke="#fff" stroke-width="1.4" stroke-linejoin="round">
+      <path d="M-86 -94 0 -180 86 -94 48 -56 0 -104 -48 -56Z" fill="url(#glass)"/>
+      <path d="M-86 -94 0 -180 -38 -98Z" fill="#d2acff"/>
+      <path d="M0 -180 -38 -98 0 -104Z" fill="url(#glass)"/>
+      <path d="M0 -180 0 -104 65 -95Z" fill="#aa74fa" opacity=".52"/>
+      <path d="M0 -104 65 -95 48 -56Z" fill="#fff" opacity=".5"/>
+      <path d="M-48 -56 -38 -98 0 -104Z" fill="#9552f9" opacity=".35"/>
+    </g>
+  </defs>
+  <g transform="translate(800 230)">
+    <ellipse rx="465" ry="227" fill="url(#glow)" class="halo"/>
+    <use href="#side" class="network-half"/>
+    <g transform="scale(-1 1)"><use href="#side" class="network-half"/></g>
+    <ellipse cy="201" rx="159" ry="20" fill="url(#glow)" class="halo"/>
+    <path d="M0 -150 150 0 0 150 -150 0Z" fill="url(#glass)" opacity=".88"/>
+    <use href="#facet"/><use href="#facet" transform="rotate(90)"/>
+    <use href="#facet" transform="rotate(180)"/><use href="#facet" transform="rotate(270)"/>
+    <circle r="43" fill="#fcf9f2" stroke="white" stroke-width="3"/>
+  </g>
+</svg>
