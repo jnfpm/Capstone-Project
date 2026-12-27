@@ -1,12 +1,35 @@
-"""Interactive CLEAR guide and local email drafts."""
+"""Interactive CLEAR guide, AML reference material and local email drafts."""
 
 import base64
 import os
+import re
+from html import escape
 from urllib.parse import quote
 from uuid import uuid4
 
 import streamlit as st
 from styles import ASSETS
+
+from agents.regulation_retriever import DOCUMENTS
+
+
+def knowledge_hub() -> None:
+    """Render the educational examples without loading any case data."""
+    template = (ASSETS / "knowledge.html").read_text(encoding="utf-8")
+    urls = {doc["key"]: doc["url"] for doc in DOCUMENTS}
+    # The EBA moved the consolidated PDF to a new address.
+    urls["eba_gl_2021_02_2023_03"] = (
+        "https://www.eba.europa.eu/sites/default/files/2023-11/"
+        "EBA%20GL%202021%2002%20-%20consolidated%20%28amended%20by%20EBA%20GL%202023%2003%29_EN.pdf"
+    )
+    for key, url in urls.items():
+        template = template.replace("{{" + key + "}}", escape(url))
+    script = (ASSETS / "knowledge.js").read_text(encoding="utf-8")
+    st.html(ASSETS / "about.css")
+    st.html(ASSETS / "knowledge.css")
+    # Keep SVG and HTML template literals as JS strings during Streamlit sanitization.
+    script = re.sub(r"<(?=/?[a-z])", r"\\x3c", script)
+    st.html(template + f"<script>{script}</script>", unsafe_allow_javascript=True)
 
 
 def render_page(template: str) -> None:

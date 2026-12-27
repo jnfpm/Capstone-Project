@@ -14,7 +14,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import auth
-from about_views import feedback, how_clear_works
+from about_views import feedback, how_clear_works, knowledge_hub
 from styles import ICON_PATH, apply_branding
 
 from agents import tracing
@@ -61,6 +61,12 @@ else:
         "About": [
             st.Page(
                 how_clear_works, title="How CLEAR Works", icon=":material/info:", url_path="about"
+            ),
+            st.Page(
+                knowledge_hub,
+                title="AML Knowledge Hub",
+                icon=":material/school:",
+                url_path="knowledge-hub",
             ),
             st.Page(feedback, title="Feedback", icon=":material/mail:"),
         ],
