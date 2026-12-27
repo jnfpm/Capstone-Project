@@ -1,0 +1,156 @@
+/* Keep these overrides on the cover only. Streamlit restores its usual header on login. */
+.stApp:has(.clear-cover) header[data-testid="stHeader"] { display: none; }
+.stApp:has(.clear-cover) [data-testid="stMainBlockContainer"] {
+    max-width: none;
+    padding: 0;
+}
+.stApp:has(.clear-cover) [data-testid="stMainBlockContainer"] > div {
+    gap: 0;
+}
+.clear-cover {
+    --bar: clamp(66px, 9svh, 92px);
+    min-height: 100svh;
+    display: grid;
+    padding-top: var(--bar);
+    grid-template-rows: auto auto auto;
+    align-content: space-between;
+    background: #fcf9f2;
+    color: #2b2e35;
+    overflow: hidden;
+}
+.cover-header {
+    position: fixed;
+    inset: 0 0 auto;
+    height: var(--bar);
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: .65em;
+    padding-inline: 3.2vw;
+    background: #b08ae9;
+    font-size: clamp(20px, 2vw, 34px);
+    font-weight: 600;
+    letter-spacing: .35em;
+}
+.cover-header img { width: 1.75em; }
+/* Use a real Streamlit button so keyboard navigation and callbacks still work. */
+.st-key-cover_sign_in {
+    position: fixed;
+    top: clamp(33px, 4.5svh, 46px);
+    right: 3.2vw;
+    transform: translateY(-50%);
+    z-index: 2;
+    width: fit-content !important;
+}
+.st-key-cover_sign_in button { padding: .5em 1.5em; border-radius: 8px; }
+.st-key-cover_sign_in button p { font-size: clamp(16px, 1.3vw, 21px); font-weight: 600; }
+.cover-intro { text-align: center; padding: 7svh 4vw 0; }
+.clear-cover .cover-label {
+    color: #6b3fde;
+    text-transform: uppercase;
+    letter-spacing: .18em;
+    font-size: clamp(12px, 1.28vw, 22px);
+    font-weight: 600;
+    margin: 0;
+}
+.clear-cover h1 {
+    margin: clamp(18px, 3.4svh, 48px) 0;
+    padding: 0;
+    font-size: min(5.65vw, 10svh);
+    font-weight: 600;
+    letter-spacing: -.052em;
+    line-height: 1.09;
+    color: inherit;
+}
+.clear-cover h1 span { color: #6b3fde; white-space: nowrap; }
+.cover-discover {
+    justify-self: center;
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    border: 0;
+    padding: .6rem 1rem;
+    margin-bottom: 3svh;
+    background: transparent;
+    color: #6233cc;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.cover-discover span { font-size: 1.4em; }
+.cover-discover:hover { text-decoration: underline; }
+#clear-about {
+    padding: clamp(38px, 7svh, 100px) 6vw;
+    scroll-margin-top: clamp(66px, 9svh, 92px);
+    text-align: center;
+    color: #2b2e35;
+    background: linear-gradient(#f1eafc, #fcf9f2);
+}
+#clear-about h2 {
+    margin: 0;
+    padding: 0 0 1.25rem;
+    color: #6b3fde;
+    font-size: clamp(25px, 2.4vw, 42px);
+}
+#clear-about > p {
+    font-size: clamp(18px, 1.75vw, 30px);
+    max-width: 54ch;
+    line-height: 1.55;
+    margin: auto;
+    text-wrap: balance;
+}
+#clear-about #clear-steps-title {
+    margin: clamp(36px, 6svh, 72px) 0 0;
+}
+#clear-about ol {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1.15rem;
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 0;
+    list-style: none;
+    text-align: left;
+}
+#clear-about li {
+    padding: clamp(20px, 2vw, 32px);
+    border: 1px solid #e8e1ec;
+    border-radius: 16px;
+    background: white;
+    box-shadow: 0 6px 22px #45216908;
+}
+#clear-about li img { width: 32px; }
+#clear-about li h3 { font-size: 1.3rem; margin: 0; padding: 1rem 0 .45rem; }
+#clear-about li p { margin: 0; color: #555062; line-height: 1.55; }
+@media (max-width: 1050px) {
+    #clear-about ol { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 560px) {
+    #clear-about ol { grid-template-columns: 1fr; }
+}
+.cover-art { width: 100%; align-self: center; }
+.cover-art :is(svg, img) { width: 100%; height: auto; display: block; overflow: visible; }
+/* Only the colour changes on hover. The network stays in place. */
+@media (hover: hover) {
+    .network-half { pointer-events: bounding-box; transition: filter .35s ease; }
+    .network-half:hover { filter: saturate(1.45) brightness(.96); }
+    #clear-about li { transition: border-color .25s ease; }
+    #clear-about li:hover { border-color: #b08ae9; }
+}
+/* Fade the outer strands where wide screens leave space beside the artwork. */
+@media (min-aspect-ratio: 8/5) {
+    .cover-art {
+        width: 160svh;
+        justify-self: center;
+        mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+    }
+}
+@media (max-width: 760px) {
+    .cover-header { font-size: 17px; padding-left: 5vw; gap: .45em; }
+    .st-key-cover_sign_in { right: 5vw; }
+    .st-key-cover_sign_in button { padding: .35em .9em; }
+    .cover-intro { padding: 3rem 5vw 0; }
+    .clear-cover h1 { font-size: 10.1vw; }
+    .clear-cover h1 span { display: block; }
+    .clear-cover .cover-label { font-size: 11px; letter-spacing: .1em; }
+}
