@@ -1,0 +1,215 @@
+<div id="clear-about">
+  <section id="review-guide" data-recipient="{{recipient}}">
+<h1>How CLEAR works</h1>
+<div class="tabs guide-tabs" role="group" aria-label="Guide sections">
+  <button aria-pressed="true" aria-controls="tour">Guided tour</button>
+  <button aria-pressed="false" aria-controls="ai-review">AI review process</button>
+  <button aria-pressed="false" aria-controls="chat-guide">Assistant</button>
+  <button aria-pressed="false" aria-controls="dash-guide">Dashboards</button>
+</div>
+<div class="guide-page" id="tour">
+  <div aria-live="polite">
+    <article class="tour-step">
+      <div class="step-title"><h2>Find and open an alert</h2><span>Step 1 of 4</span></div>
+      <div class="walkthrough">
+        <figure>
+          <button class="guide-shot" aria-label="Enlarge alert list">
+            <img src="data:image/png;base64,{{alerts}}" alt="Alerts sorted by highest risk, with alert 4655376 first">
+            <i style="left:12%;top:17%">1</i><i style="left:61%;top:17%">2</i><i style="left:99%;top:44%">3</i>
+          </button>
+          <figcaption>Alerts · Select the image to enlarge</figcaption>
+        </figure>
+        <ol>
+          <li><b>Filter the queue</b>Open Filters to narrow the list by risk, review status, date or account.</li>
+          <li><b>Sort the results</b>Use Sort by to prioritise risk or order alerts by time.</li>
+          <li><b>Open a case</b>Select an alert card to see the flagged transfer and related activity.</li>
+        </ol>
+      </div>
+    </article>
+    <article class="tour-step" hidden>
+      <div class="step-title"><h2>Review the case</h2><span>Step 2 of 4</span></div>
+      <div class="walkthrough">
+        <figure>
+          <button class="guide-shot" aria-label="Enlarge case tabs"><img src="data:image/png;base64,{{case}}" alt="Case evidence tabs and Run review button"></button>
+          <figcaption>Agent review · Select the image to enlarge</figcaption>
+        </figure>
+        <ol>
+          <li><b>Check Why flagged</b>See which factors raised the model score. A high score alone cannot prove wrongdoing.</li>
+          <li><b>Inspect the evidence</b>Use History to compare transfers and Regulations to read the legal passages.</li>
+          <li><b>Open Agent review</b>Read the existing review or select Run review after checking the data notice. A new review makes AI calls.</li>
+        </ol>
+      </div>
+    </article>
+    <article class="tour-step" hidden>
+      <div class="step-title"><h2>Analyse the AI findings</h2><span>Step 3 of 4</span></div>
+      <div class="walkthrough">
+        <figure>
+          <button class="guide-shot" aria-label="Enlarge demo assessment"><img src="data:image/png;base64,{{results}}" alt="Demo assessment with a partly supported claim and an open question"></button>
+          <figcaption>Demo review · Illustrative text, not a live analysis</figcaption>
+        </figure>
+        <ol>
+          <li><b>Read the assessment</b>Check the Mediator’s conclusion and open questions for each finding.</li>
+          <li><b>Follow the debate</b>Expand How the debate went where available. Compare the replies with the opening arguments below.</li>
+          <li><b>Verify the sources</b>Match claims to the cited records. Check amounts, currencies, timing and account links.</li>
+        </ol>
+      </div>
+    </article>
+    <article class="tour-step" hidden>
+      <div class="step-title"><h2>Record your decision</h2><span>Step 4 of 4</span></div>
+      <div class="walkthrough">
+        <figure>
+          <button class="guide-shot" aria-label="Enlarge decision panel"><img src="data:image/png;base64,{{decision}}" alt="Analyst decision options, note and Save decision"></button>
+          <figcaption>Analyst decision · Select the image to enlarge</figcaption>
+        </figure>
+        <ol>
+          <li><b>Check your name</b>Confirm the analyst shown in the decision panel. Use Switch if needed.</li>
+          <li><b>Choose an outcome</b>Select Escalate, Dismiss or Needs more info. Add a note explaining your reasoning.</li>
+          <li><b>Save the decision</b>Select Save decision. If the alert already has a decision, review the current entry before selecting Replace decision.</li>
+        </ol>
+      </div>
+    </article>
+  </div>
+  <div class="tour-controls">
+    <div class="tour-dots" role="group" aria-label="Tour steps"></div>
+    <button class="tour-prev">Back</button>
+    <button class="tour-next">Next</button>
+  </div>
+  <div class="questions">
+    <details open><summary>What does the model score mean?</summary><p>The score helps prioritise alerts. It cannot establish whether money laundering occurred.</p></details>
+    <details><summary>Can I inspect a case without running a review?</summary><p>Yes. Why flagged, History and Regulations are available independently of a new AI review.</p></details>
+    <details><summary>Can I change a saved decision?</summary><p>Reopen the alert, select the new outcome and use Replace decision. The earlier entry stays in the decision history.</p></details>
+    <details><summary>Who makes the final decision?</summary><p>The analyst decides how to handle the alert. Check the records and resolve important uncertainties before saving.</p></details>
+  </div>
+</div>
+<div class="guide-page" id="ai-review" hidden>
+  <h2>From model score to assessment</h2>
+  <ol>
+    <li><b>Screening</b>The machine learning model scores transactions and flags a selection for review.</li>
+    <li><b>Independent investigations</b>Prosecution identifies evidence for concern. Defense tests plausible alternatives and gaps. Each produces a separate report.</li>
+    <li><b>Debate</b>Defense responds to selected findings. Prosecution can maintain, revise or withdraw a claim. Defense may respond again. The debate uses existing evidence for up to two rounds.</li>
+    <li><b>Mediation</b>The Mediator checks each finding against the evidence and identifies open questions. An unanswered claim does not imply agreement.</li>
+  </ol>
+  <div class="questions">
+    <details><summary>How far back can agents look?</summary><p>Agents start with the 48 hours before the alert. They can request up to 20 older transfers from the preceding five days. Check for truncated history and missing counterparty activity.</p></details>
+    <details><summary>How should I interpret a regulatory citation?</summary><p>Read the passage in context. Check the version available on the alert date and whether the rule applies to the institution and jurisdiction.</p></details>
+    <details><summary>What does partly supported mean?</summary><p>Some elements have evidence while others remain uncertain. For example, opposite transfers between two accounts do not establish that the same funds returned.</p></details>
+  </div>
+</div>
+<div class="guide-page" id="chat-guide" hidden>
+  <h2>Ask about an alert</h2>
+  <div class="walkthrough">
+    <figure><button class="guide-shot" aria-label="Enlarge Assistant"><img src="data:image/png;base64,{{assistant}}" alt="Assistant data notice, consent checkbox and optional alert number"></button><figcaption>Assistant · Select the image to enlarge</figcaption></figure>
+    <ol>
+      <li><b>Choose a case</b>Use Ask the assistant about this alert from the case, or open Assistant and enter the alert row_id.</li>
+      <li><b>Read the data notice</b>Confirm that you understand how messages and evidence are used before starting a conversation.</li>
+      <li><b>Ask a specific question</b>Try “Which transfers support the first finding?” or “What information is still missing?”</li>
+    </ol>
+  </div>
+  <div class="questions">
+    <details><summary>Do I need an alert ID?</summary><p>No. You can ask the Assistant to list available alerts. Specify an ID when you want to examine a particular case.</p></details>
+    <details><summary>Can I ask about a previous review?</summary><p>Ask for the saved review using the alert ID. Check its findings against the underlying evidence before relying on them.</p></details>
+    <details><summary>What happens when I switch analysts?</summary><p>Switch clears the current conversation and selected alert. Avoid including unnecessary personal or confidential information in chat.</p></details>
+  </div>
+</div>
+<div class="guide-page" id="dash-guide" hidden>
+  <h2>Explore the dashboards</h2>
+  <div class="walkthrough">
+    <figure><button class="guide-shot" aria-label="Enlarge Analyst activity"><img src="data:image/png;base64,{{activity}}" alt="Analyst activity period, analyst filter and decision totals"></button></figure>
+    <p><b>Analyst activity</b>Choose a period and analyst to see decisions and escalations. Select a row in the decision list to open the case. The queue below shows the current status of all alerts.</p>
+  </div>
+  <div class="walkthrough">
+    <figure><button class="guide-shot" aria-label="Enlarge Transactions"><img src="data:image/png;base64,{{transactions}}" alt="Transactions date and payment format filters with counts and volumes"></button></figure>
+    <p><b>Transactions</b>Filter by day and payment format. Compare the number and value of scored transactions with those flagged. Explore hourly patterns and flag rates by format.</p>
+  </div>
+  <div class="questions">
+    <details><summary>Why can decision and alert counts differ?</summary><p>Activity counts each decision in the selected period, including replacements. The queue counts each alert once by its latest status.</p></details>
+    <details><summary>What is the flag rate?</summary><p>The share of scored transactions flagged in the selected sample. It does not measure confirmed laundering.</p></details>
+    <details><summary>What data does Transactions cover?</summary><p>The model’s synthetic IBM AML test sample from 8 to 10 September 2022. The totals do not represent a bank’s entire transaction volume.</p></details>
+  </div>
+</div>
+<div class="faq-heading">
+  <h2>Frequently asked questions</h2>
+  <input class="faq-search" type="search" aria-label="Search questions in this section" placeholder="Search questions">
+</div>
+<div class="faq-empty" hidden>
+  <p role="status">No matches in this section.</p>
+  <a href="mailto:{{recipient}}">Email the CLEAR team</a>
+</div>
+<dialog aria-label="Enlarged screenshot"><button>Close ×</button><img alt=""></dialog>
+  </section>
+</div>
+<script>
+(() => {
+    const root = document.getElementById("clear-about");
+    const group = root.querySelector(".guide-tabs");
+    const buttons = group.querySelectorAll("button");
+    group.onclick = event => {
+        const selected = event.target.closest("button");
+        if (!selected) return;
+        resetSearch(selected);
+        for (const button of buttons) {
+            button.setAttribute("aria-pressed", String(button === selected));
+            root.querySelector("#" + button.getAttribute("aria-controls")).hidden = button !== selected;
+        }
+    };
+
+    const guide = root.querySelector("#review-guide");
+    const steps = [...guide.querySelectorAll(".tour-step")];
+    const dots = guide.querySelector(".tour-dots");
+    const previous = guide.querySelector(".tour-prev");
+    const next = guide.querySelector(".tour-next");
+    let current = 0;
+    function showStep(index) {
+        current = index;
+        steps.forEach((step, i) => {
+            step.hidden = i !== index;
+            dots.children[i].setAttribute("aria-pressed", String(i === index));
+        });
+        previous.disabled = index === 0;
+    }
+    steps.forEach((step, i) => {
+        const dot = document.createElement("button");
+        dot.setAttribute("aria-label", "Step " + (i + 1) + ": " + step.querySelector("h2").textContent);
+        dot.onclick = () => showStep(i);
+        dots.append(dot);
+    });
+    previous.onclick = () => showStep(current - 1);
+    next.onclick = () => showStep((current + 1) % steps.length);
+    showStep(0);
+
+    // Search only the questions and answers for the selected guide section.
+    const search = guide.querySelector(".faq-search");
+    const empty = guide.querySelector(".faq-empty");
+    function resetSearch(selected) {
+        const questions = root.querySelector("#" + selected.getAttribute("aria-controls") + " .questions");
+        questions.before(guide.querySelector(".faq-heading"), empty);
+        search.value = "";
+        empty.hidden = true;
+        guide.querySelectorAll("details").forEach(item => item.hidden = false);
+    }
+    resetSearch(guide.querySelector(".guide-tabs button"));
+    search.oninput = () => {
+        const query = search.value.toLowerCase().trim();
+        const items = guide.querySelectorAll(".guide-page:not([hidden]) details");
+        for (const item of items) {
+            item.hidden = !item.textContent.toLowerCase().includes(query);
+        }
+        empty.hidden = [...items].some(item => !item.hidden);
+        if (!empty.hidden) {
+            const section = guide.querySelector(".guide-tabs [aria-pressed=true]").textContent;
+            empty.querySelector("a").href = "mailto:" + guide.dataset.recipient +
+                "?subject=" + encodeURIComponent("CLEAR question - " + section.trim()) +
+                "&body=" + encodeURIComponent(search.value.trim());
+        }
+    };
+    const dialog = guide.querySelector("dialog");
+    for (const shot of guide.querySelectorAll(".guide-shot")) {
+        shot.onclick = () => {
+            dialog.querySelector("img").replaceWith(shot.querySelector("img").cloneNode());
+            dialog.showModal();
+        };
+    }
+    dialog.querySelector("button").onclick = () => dialog.close();
+    dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+})();
+</script>

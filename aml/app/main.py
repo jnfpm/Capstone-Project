@@ -14,6 +14,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import auth
+from about_views import feedback, how_clear_works
 from styles import ICON_PATH, apply_branding
 
 from agents import tracing
@@ -55,9 +56,13 @@ else:
         ],
         "Dashboards": [
             st.Page("pages/activity.py", title="Analyst activity", icon=":material/group:"),
+            st.Page("pages/transactions.py", title="Transactions", icon=":material/monitoring:"),
+        ],
+        "About": [
             st.Page(
-                "pages/transactions.py", title="Transactions", icon=":material/monitoring:"
+                how_clear_works, title="How CLEAR Works", icon=":material/info:", url_path="about"
             ),
+            st.Page(feedback, title="Feedback", icon=":material/mail:"),
         ],
     }
 navigation = st.navigation(pages, position="hidden" if show_landing else "top")
@@ -72,6 +77,7 @@ if analyst is not None:
         key="switch_analyst",
         width="stretch",
     ):
+        st.session_state.pop("feedback_id", None)
         auth.sign_out()
         st.rerun()
 
