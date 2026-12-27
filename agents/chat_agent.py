@@ -7,19 +7,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from agents import config, tracing
+from agents.prompts import CHAT_SYSTEM_PROMPT
 
 MAX_TOOL_ROUNDS_PER_TURN = 5
-
-CHAT_SYSTEM_PROMPT = """You are CLEAR, an assistant for AML alert analysts.
-Answer using the conversation and tool results. Do not invent case facts or legal
-rules. Explain that model scores and agent findings are not proof of wrongdoing.
-Use tools when needed. Ask the user for an alert row_id if one is not available.
-Never claim a tool succeeded unless its result confirms success. If a tool result
-contains an error, explain it clearly and suggest a safe next step.
-To describe what an alert contains, use get_alert_details; run review_alert only
-when the analyst wants the prosecution/defense review. The analyst makes every
-decision: record a decision only when the analyst explicitly states one, and
-never replace an existing decision without the analyst's confirmation."""
 
 
 @dataclass(frozen=True)
@@ -126,17 +116,31 @@ def _run_chat_turn(
             "Use this ID when a review tool call is appropriate."
         )
 
-    return run_tool_loop(messages, tools, system_prompt)
+    return run_tool_loop(messages, tools, system_prompt, model=config.CHAT_MODEL)
 
 
-def run_tool_loop(messages, tools, system_prompt: str, *, cache_history: bool = False) -> ChatResult:
-    """Let the provider choose tools, using only the list supplied by the caller."""
+def run_tool_loop(
+    messages,
+    tools,
+    system_prompt: str,
+    *,
+    cache_history: bool = False,
+    model: str | None = None,
+) -> ChatResult:
+    """Let the provider choose tools, using only the list supplied by the caller.
+
+    model defaults to config.MODEL, which the prosecution and defense investigations use.
+    The assistant chat passes config.CHAT_MODEL.
+    """
+    model = model or config.MODEL
     if not config.API_KEY:
         raise ChatAgentError(f"{config.KEY_NAME} is empty. Add it to the project .env file.")
     if config.PROVIDER == "google":
-        return _run_google_turn(messages, tools, system_prompt)
+        return _run_google_turn(messages, tools, system_prompt, model=model)
     if config.PROVIDER == "anthropic":
-        return _run_anthropic_turn(messages, tools, system_prompt, cache_history=cache_history)
+        return _run_anthropic_turn(
+            messages, tools, system_prompt, model=model, cache_history=cache_history
+        )
     raise ChatAgentError(f"Unsupported provider: {config.PROVIDER!r}.")
 
 
@@ -144,7 +148,10 @@ def _run_google_turn(
     messages: Sequence[Mapping[str, str]],
     tools: Sequence[ChatTool],
     system_prompt: str,
+    *,
+    model: str | None = None,
 ) -> ChatResult:
+    model = model or config.MODEL
     from google import genai
     from google.genai import types
 
@@ -173,7 +180,7 @@ def _run_google_turn(
         with tracing.observation(
             "chat-model-call",
             as_type="generation",
-            model=config.MODEL,
+            model=model,
             input=tracing.to_jsonable(contents),
         ) as generation:
             try:
@@ -186,7 +193,7 @@ def _run_google_turn(
                     }
                 )
                 response = client.models.generate_content(
-                    model=config.MODEL,
+                    model=model,
                     contents=contents,
                     config=request_config,
                 )
@@ -234,8 +241,10 @@ def _run_anthropic_turn(
     tools: Sequence[ChatTool],
     system_prompt: str,
     *,
+    model: str | None = None,
     cache_history: bool = False,
 ) -> ChatResult:
+    model = model or config.MODEL
     import anthropic
     from anthropic.types import (
         AssistantMessageParam,
@@ -271,12 +280,12 @@ def _run_anthropic_turn(
         with tracing.observation(
             "chat-model-call",
             as_type="generation",
-            model=config.MODEL,
+            model=model,
             input=tracing.to_jsonable(conversation),
         ) as generation:
             try:
                 response = client.messages.create(
-                    model=config.MODEL,
+                    model=model,
                     max_tokens=config.ANTHROPIC_MAX_TOKENS,
                     system=system_prompt,
                     messages=conversation,

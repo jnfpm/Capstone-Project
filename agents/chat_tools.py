@@ -15,6 +15,7 @@ from google.genai.errors import APIError as GoogleAPIError
 from agents.chat_agent import ChatTool, ToolExecutionError
 from agents.decisions import (
     DECISION_VALUES,
+    AnalystDecision,
     MAX_NOTE_LENGTH,
     latest_decision,
     record_decision,
@@ -25,10 +26,15 @@ from agents.store import STORE_ERRORS, Store
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # The model's test alerts, without ground truth; scripts/export_serving_files.py writes it.
 ALERTS_PATH = PROJECT_ROOT / "aml" / "serving" / "alerts.parquet"
+# The test split's transaction metadata: list_alerts takes each alert's amount_usd from it.
+ALERT_META_PATH = PROJECT_ROOT / "aml" / "serving" / "test_meta.parquet"
+# list_alerts sort fields: the column each one sorts, and its default order.
+ALERT_SORTS = {"date": ("Timestamp", "asc"), "score": ("score", "desc"), "amount": ("amount_usd", "desc")}
 MAX_REGULATION_RESULTS = 10  # Keep tool results small enough for the model's context.
 MAX_PASSAGE_PREVIEW = (
     600  # Shorten legal passages in alert details; search_regulations gives full text.
 )
+MAX_LISTED_DECISIONS = 50  # Most alerts list_my_decisions returns in one call.
 MAX_CACHED_ALERTS = 32  # Bound memory used by cached cases and reviews.
 
 # Shared by every conversation in this process and cleared when the app restarts.
@@ -40,24 +46,46 @@ def _list_alerts(arguments: dict[str, object]) -> dict[str, object]:
     limit = arguments.get("limit", 5)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
         raise ToolExecutionError("limit must be an integer between 1 and 20.")
-    if not ALERTS_PATH.is_file():
-        raise ToolExecutionError(f"Saved test alerts are missing: {ALERTS_PATH}.")
+    sort_by = arguments.get("sort_by", "date")
+    if sort_by not in ALERT_SORTS:
+        raise ToolExecutionError(f"sort_by must be one of: {', '.join(ALERT_SORTS)}.")
+    column, default_order = ALERT_SORTS[sort_by]
+    order = arguments.get("order", default_order)
+    if order not in ("asc", "desc"):
+        raise ToolExecutionError("order must be 'asc' or 'desc'.")
+    for path, name in ((ALERTS_PATH, "Saved test alerts"), (ALERT_META_PATH, "Alert amounts")):
+        if not path.is_file():
+            raise ToolExecutionError(f"{name} are missing: {path}.")
 
     try:
         alerts = pd.read_parquet(ALERTS_PATH, columns=["row_id", "Timestamp", "score"])
+        amounts = pd.read_parquet(
+            ALERT_META_PATH,
+            columns=["row_id", "amount_usd"],
+            filters=[("row_id", "in", alerts["row_id"].tolist())],
+        )
     except (OSError, ValueError) as error:
         raise ToolExecutionError(f"Could not read the saved test alerts: {error}") from error
 
-    alerts = alerts.sort_values(["Timestamp", "score"], ascending=[True, False]).head(limit)
+    alerts = alerts.merge(amounts, on="row_id", how="left")
+    # Ties keep a stable order: the earlier alert first, then the higher score.
+    keys = [column, *(key for key in ("Timestamp", "score") if key != column)]
+    ascending = [order == "asc", *(key == "Timestamp" for key in keys[1:])]
+    total = len(alerts)
+    alerts = alerts.sort_values(keys, ascending=ascending, na_position="last").head(limit)
     return {
+        "sort_by": sort_by,
+        "order": order,
+        "total_alerts": total,
         "alerts": [
             {
                 "row_id": int(row.row_id),
                 "timestamp": row.Timestamp.isoformat(),
                 "score": float(row.score),
+                "amount_usd": None if pd.isna(row.amount_usd) else round(float(row.amount_usd), 2),
             }
             for row in alerts.itertuples(index=False)
-        ]
+        ],
     }
 
 
@@ -269,6 +297,56 @@ def _record_analyst_decision(
     }
 
 
+def _list_my_decisions(
+    store: Store, current_analyst: Callable[[], str | None], arguments: dict[str, object]
+) -> dict[str, object]:
+    # Like record_analyst_decision, the name comes from the app's session, never the model.
+    analyst = current_analyst()
+    if not analyst:
+        raise ToolExecutionError(
+            "No analyst is signed in, so there are no decisions to list. Ask the analyst to "
+            "choose their name in the app first."
+        )
+    limit = arguments.get("limit", 20)
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= MAX_LISTED_DECISIONS
+    ):
+        raise ToolExecutionError(f"limit must be an integer between 1 and {MAX_LISTED_DECISIONS}.")
+
+    try:
+        history = store.decision_history()  # oldest first, replaced decisions included
+    except STORE_ERRORS as error:
+        raise ToolExecutionError(f"Could not read analyst decisions: {error}") from error
+
+    # Each alert once, with this analyst's newest decision on it, newest alert first.
+    mine: dict[int, AnalystDecision] = {}
+    newest_on_alert: dict[int, AnalystDecision] = {}
+    for item in history:
+        newest_on_alert[item.row_id] = item
+        if item.analyst == analyst:
+            mine.pop(item.row_id, None)
+            mine[item.row_id] = item
+    newest_first = list(reversed(mine.values()))
+    return {
+        "analyst": analyst,
+        "total_alerts": len(newest_first),
+        "shown": min(limit, len(newest_first)),
+        "decisions": [
+            {
+                "row_id": item.row_id,
+                "decision": item.decision,
+                "note": item.note,
+                "recorded_at": item.recorded_at,
+                # False when a later decision, by anyone, replaced this analyst's decision.
+                "is_current": newest_on_alert[item.row_id] is item,
+            }
+            for item in newest_first[:limit]
+        ],
+    }
+
+
 def _search_regulations(arguments: dict[str, object]) -> dict[str, object]:
     query = arguments.get("query")
     if not isinstance(query, str) or not query.strip():
@@ -333,10 +411,20 @@ def make_chat_tools(
     return (
         ChatTool(
             name="list_alerts",
-            description="List eligible saved test alerts. This reads local data and makes no model calls.",
+            description=(
+                "List eligible saved test alerts with row_id, timestamp, model score and "
+                "amount_usd; total_alerts counts all eligible alerts. sort_by chooses the order: date (default, oldest first), score "
+                "(default highest first, for the riskiest alerts) or amount (default largest "
+                "transfer first). order overrides the direction: asc or desc. Amounts are in USD. "
+                "At most 20 alerts per call. Reads local data and makes no model calls."
+            ),
             parameters={
                 "type": "object",
-                "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 20}},
+                "properties": {
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "sort_by": {"type": "string", "enum": list(ALERT_SORTS)},
+                    "order": {"type": "string", "enum": ["asc", "desc"]},
+                },
                 "required": ["limit"],
                 "additionalProperties": False,
             },
@@ -396,6 +484,24 @@ def make_chat_tools(
                 "additionalProperties": False,
             },
             execute=_search_regulations,
+        ),
+        ChatTool(
+            name="list_my_decisions",
+            description=(
+                "List the alerts the signed-in analyst has made a decision on (escalate, "
+                "dismiss or needs_more_info), newest first: each alert once, with their latest "
+                "decision on it and whether it is still the alert's current decision. "
+                "total_alerts counts all of them, even beyond limit. Reads saved decisions "
+                "only; it does not show which alerts had a prosecution/defense review run."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED_DECISIONS}
+                },
+                "additionalProperties": False,
+            },
+            execute=lambda arguments: _list_my_decisions(store, current_analyst, arguments),
         ),
         ChatTool(
             name="record_analyst_decision",

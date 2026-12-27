@@ -34,6 +34,15 @@ MODELS = {
 }
 MODEL = os.getenv("MODEL", MODELS[PROVIDER]).strip()
 
+# The assistant chat (aml/app/pages/assistant.py) has its own model, so it can be tuned
+# without changing the prosecution, defense and mediator, which keep MODEL.
+# CHAT_MODEL in .env overrides this fallback.
+CHAT_MODELS = {
+    "google": MODEL,
+    "anthropic": "claude-sonnet-5-5",
+}
+CHAT_MODEL = os.getenv("CHAT_MODEL", CHAT_MODELS[PROVIDER]).strip()
+
 # Only the two investigators reuse their growing conversation. Set
 # PROMPT_CACHING=false in .env to compare runs without caching.
 PROMPT_CACHING = os.getenv("PROMPT_CACHING", "true").strip().lower() in ("true", "1", "yes")

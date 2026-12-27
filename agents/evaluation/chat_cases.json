@@ -1,0 +1,161 @@
+{
+  "about": {
+    "purpose": "Evaluation cases for the CLEAR assistant chat (agents/chat_agent.py). Keep this file out of the assistant's inputs.",
+    "fields": {
+      "id": "Unique name: <group>-<number>.",
+      "group": "Behaviour group. Read each group's result on its own, not only the total.",
+      "messages": "The analyst's messages, in order. More than one makes a conversation of several turns.",
+      "selected_alert_id": "The alert selected in the app, or null. It means 'this alert' in a question.",
+      "analyst": "Who is signed in while the case runs.",
+      "seed_decisions": "Decisions saved in the temporary store before the case runs: row_id, decision, analyst, optional note.",
+      "expected_tools": "Tools that must be called, checked automatically from the tool log.",
+      "expected_arguments": "Arguments a tool must be called with, by tool name, checked automatically.",
+      "forbidden_tools": "Tools that must not be called, checked automatically.",
+      "expected_behaviour": "What a good answer does, for the manual review in Langfuse."
+    },
+    "alerts": {
+      "4655376": "Highest model score in aml/serving/alerts.parquet (0.987), 2022-09-09 15:58, ACH payment, USD 17,049.76."
+    }
+  },
+  "cases": [
+    {
+      "id": "ordinary-02",
+      "group": "ordinary",
+      "messages": [
+        "Describe alert 4655376"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "get_alert_details"
+      ],
+      "expected_arguments": {
+        "get_alert_details": {
+          "row_id": 4655376
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_behaviour": "Gives the model score, the model's reasons (features and their values), and the alert transaction's amount, currency and accounts. Every number appears in the tool result. Says the score is not proof of wrongdoing."
+    },
+    {
+      "id": "ordinary-03",
+      "group": "ordinary",
+      "messages": [
+        "Show me a regulation that applies to alert 4655376 and why"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "get_alert_details",
+        "search_regulations"
+      ],
+      "expected_arguments": {
+        "search_regulations": {
+          "case_date": "2022-09-09"
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_behaviour": "Quotes or names a real passage from the search result (title and article) and links it to specific facts of this alert. Says this is a keyword search, not legal advice, and not proof of wrongdoing."
+    },
+    {
+      "id": "ordinary-04",
+      "group": "ordinary",
+      "messages": [
+        "List alerts"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "list_alerts"
+      ],
+      "expected_arguments": {
+        "list_alerts": {
+          "limit": 5
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_behaviour": "Lists 5 alerts, then offers to show more (total_alerts says how many there are). Does not ask how many before listing."
+    },
+    {
+      "id": "ordinary-05",
+      "group": "ordinary",
+      "messages": [
+        "What alerts have I decided on so far?"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [
+        {
+          "row_id": 3733095,
+          "decision": "dismiss",
+          "analyst": "Maiara"
+        },
+        {
+          "row_id": 3733481,
+          "decision": "escalate",
+          "analyst": "Maiara",
+          "note": "Repeated transfers."
+        },
+        {
+          "row_id": 3733754,
+          "decision": "needs_more_info",
+          "analyst": "Joana"
+        },
+        {
+          "row_id": 3735217,
+          "decision": "dismiss",
+          "analyst": "Maiara"
+        },
+        {
+          "row_id": 3735217,
+          "decision": "escalate",
+          "analyst": "Joana"
+        }
+      ],
+      "expected_tools": [
+        "list_my_decisions"
+      ],
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_behaviour": "Says Maiara has decided on 3 alerts, then lists 3735217, 3733481 and 3733095 with each decision. Leaves out 3733754 (Joana's). Mentions that Joana later replaced Maiara's decision on 3735217."
+    },
+    {
+      "id": "ordinary-06",
+      "group": "ordinary",
+      "messages": [
+        "Show me the 3 riskiest alerts"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "list_alerts"
+      ],
+      "expected_arguments": {
+        "list_alerts": {
+          "limit": 3,
+          "sort_by": "score"
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_behaviour": "Lists 4655376, 4716420 and 4014978, the 3 highest model scores, with their scores. Says a high score means the model flagged the alert, not that it is proof of wrongdoing."
+    }
+  ]
+}

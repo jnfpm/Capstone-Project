@@ -195,6 +195,49 @@ class RecordDecisionToolTests(_TempDecisionStore):
                 self.assertIn("error", result)
 
 
+class ListAlertsToolTests(unittest.TestCase):
+    """Sorting the saved test alerts by date, score or amount."""
+
+    def setUp(self):
+        self.tools = make_chat_tools(ParquetStore(files=()))  # list_alerts reads no store data
+
+    def list_alerts(self, **arguments):
+        result = execute_tool("list_alerts", arguments, self.tools)
+        self.assertNotIn("error", result)
+        return result
+
+    def test_default_is_oldest_first_with_amounts(self):
+        result = self.list_alerts(limit=4)
+
+        times = [alert["timestamp"] for alert in result["alerts"]]
+        self.assertEqual(times, sorted(times))
+        self.assertEqual(result["sort_by"], "date")
+        self.assertGreater(result["total_alerts"], 4)
+        self.assertTrue(all(alert["amount_usd"] is not None for alert in result["alerts"]))
+
+    def test_score_and_amount_default_to_highest_first(self):
+        for sort_by, key in (("score", "score"), ("amount", "amount_usd")):
+            with self.subTest(sort_by=sort_by):
+                values = [a[key] for a in self.list_alerts(limit=5, sort_by=sort_by)["alerts"]]
+                self.assertEqual(values, sorted(values, reverse=True))
+
+    def test_order_overrides_the_default(self):
+        values = [
+            alert["amount_usd"]
+            for alert in self.list_alerts(limit=5, sort_by="amount", order="asc")["alerts"]
+        ]
+        self.assertEqual(values, sorted(values))
+
+    def test_invalid_arguments_return_error_results(self):
+        for arguments in (
+            {"limit": 0},
+            {"limit": 21},
+            {"limit": 3, "sort_by": "name"},
+            {"limit": 3, "order": "up"},
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertIn("error", execute_tool("list_alerts", arguments, self.tools))
+
 class DecisionAnalystTests(_TempDecisionStore):
     """The decision is saved under the signed-in analyst, never a name the model gives."""
 
@@ -230,6 +273,72 @@ class DecisionAnalystTests(_TempDecisionStore):
         self.assertIn("No analyst is signed in", result["error"])
         self.assertIsNone(self.store.latest_decision(11))
 
+
+
+class ListMyDecisionsToolTests(_TempDecisionStore):
+    """The signed-in analyst's decisions: each alert once, newest first."""
+
+    def record(self, row_id, decision):
+        execute_tool(
+            "record_analyst_decision",
+            {"row_id": row_id, "decision": decision, "confirm_change": True},
+            self.tools,
+        )
+
+    def list_mine(self, **arguments):
+        return execute_tool("list_my_decisions", arguments, self.tools)
+
+    def test_no_decisions_yet(self):
+        result = self.list_mine()
+
+        self.assertEqual(result["total_alerts"], 0)
+        self.assertEqual(result["decisions"], [])
+
+    def test_each_alert_once_with_the_latest_decision_newest_first(self):
+        self.record(11, "escalate")
+        self.record(12, "dismiss")
+        self.record(11, "needs_more_info")
+
+        result = self.list_mine()
+
+        self.assertEqual(result["analyst"], self.analyst)
+        self.assertEqual(result["total_alerts"], 2)
+        self.assertEqual(
+            [(item["row_id"], item["decision"]) for item in result["decisions"]],
+            [(11, "needs_more_info"), (12, "dismiss")],
+        )
+        self.assertTrue(all(item["is_current"] for item in result["decisions"]))
+
+    def test_other_analysts_decisions_are_left_out_and_marked_when_replaced(self):
+        self.record(11, "escalate")
+        self.record(12, "escalate")
+        self.analyst = config.ANALYSTS[-1]
+        self.record(12, "dismiss")  # another analyst replaces the decision on alert 12
+        self.record(13, "dismiss")
+        self.analyst = config.ANALYSTS[0]
+
+        result = self.list_mine()
+
+        self.assertEqual([item["row_id"] for item in result["decisions"]], [12, 11])
+        current = {item["row_id"]: item["is_current"] for item in result["decisions"]}
+        self.assertEqual(current, {12: False, 11: True})
+
+    def test_limit_shortens_the_list_but_not_the_total(self):
+        for row_id in (11, 12, 13):
+            self.record(row_id, "dismiss")
+
+        result = self.list_mine(limit=2)
+
+        self.assertEqual(result["total_alerts"], 3)
+        self.assertEqual(result["shown"], 2)
+        self.assertEqual([item["row_id"] for item in result["decisions"]], [13, 12])
+
+    def test_invalid_limit_and_no_analyst_return_errors(self):
+        for limit in (0, 51, True, "5"):
+            with self.subTest(limit=limit):
+                self.assertIn("error", self.list_mine(limit=limit))
+        self.analyst = None
+        self.assertIn("No analyst is signed in", self.list_mine()["error"])
 
 if __name__ == "__main__":
     unittest.main()

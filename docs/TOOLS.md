@@ -14,16 +14,27 @@ store, so the tools do not know which one is in use. See
 
 Lists eligible alerts from `aml/serving/alerts.parquet`, which
 `scripts/export_serving_files.py` copies from the saved test scores with only
-`row_id`, timestamp and score: the file holds no ground-truth label. It does
-not call a language model or the store.
+`row_id`, timestamp and score: the file holds no ground-truth label. Each
+alert's amount in USD comes from `aml/serving/test_meta.parquet`, matched by
+`row_id`. It does not call a language model or the store.
 
 - **Parameters**
   - `limit` (integer, required): number of alerts to return, from 1 to 20.
+  - `sort_by` (string, optional, default `date`): `date`, `score` or
+    `amount`. The analyst can ask for the riskiest alerts (`score`) or the
+    largest transfers (`amount`).
+  - `order` (string, optional): `asc` or `desc`. Without it, `date` lists the
+    oldest first, and `score` and `amount` the highest first.
 - **Returns**
-  - `alerts`: list of objects with `row_id`, `timestamp`, and `score`.
+  - `sort_by` and `order` as used, and `total_alerts`, the number of eligible
+    alerts, so the assistant can offer to show more.
+  - `alerts`: list of objects with `row_id`, `timestamp`, `score` and
+    `amount_usd` (rounded to cents; `null` if the amount is missing).
+  - Ties are ordered by time, then by score, so the same call always returns
+    the same alerts.
 - **Failures**
-  - Returns an error if the alerts file is missing, unreadable, or the
-    requested limit is invalid.
+  - Returns an error if either file is missing or unreadable, or if `limit`,
+    `sort_by` or `order` is invalid.
 
 ## `get_alert_details`
 
@@ -108,6 +119,34 @@ the law: results are excerpts for the analyst to check.
   - None. It reads local files only and makes no model calls.
 - **Retries**
   - Not needed: it has no transient network failures.
+
+## `list_my_decisions`
+
+Lists the alerts the signed-in analyst has made a decision on, so they can ask
+what they have decided so far. It reads the decision history from the store and
+keeps that analyst's decisions only.
+
+- **Parameters**
+  - `limit` (integer, optional, default 20): how many alerts to return, from 1
+    to 50.
+  - There is no analyst parameter. As with `record_analyst_decision`, the name
+    comes from the analyst signed in to the app, never from the model.
+- **Returns**
+  - `analyst`: the signed-in analyst.
+  - `total_alerts`: how many alerts they have decided on, even beyond `limit`,
+    and `shown`, how many are listed.
+  - `decisions`: newest first, each alert once, with `row_id`, the analyst's
+    latest `decision` on it, its `note`, `recorded_at` (UTC), and
+    `is_current`: `false` when a later decision, by anyone, replaced it.
+  - It lists saved decisions only, not alerts where a review was run.
+- **Failures**
+  - Returns an error if no analyst is signed in, `limit` is invalid, or the
+    store cannot be read.
+- **External calls**
+  - MongoDB Atlas, when `MONGODB_URI` is set. No model calls.
+- **Retries**
+  - The MongoDB driver retries a failed read once; see
+    [Failures and retries](#failures-and-retries).
 
 ## `record_analyst_decision`
 
