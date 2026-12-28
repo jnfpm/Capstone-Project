@@ -102,7 +102,7 @@
 #clear-about #clear-steps-title {
     margin: clamp(36px, 6svh, 72px) 0 0;
 }
-#clear-about ol {
+#clear-about ol, .cover-team ul {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 1.15rem;
@@ -122,11 +122,62 @@
 #clear-about li img { width: 32px; }
 #clear-about li h3 { font-size: 1.3rem; margin: 0; padding: 1rem 0 .45rem; }
 #clear-about li p { margin: 0; color: #555062; line-height: 1.55; }
+.cover-team {
+    background: #fcf9f2;
+    color: #2b2e35;
+    text-align: center;
+    padding: 0 6vw clamp(48px, 8svh, 110px);
+}
+.cover-team h2 {
+    max-width: 1280px;
+    margin: auto;
+    border-top: 1px solid #cbb4f4;
+    padding: clamp(28px, 4svh, 56px) 0 .4rem;
+    font-size: clamp(28px, 3.5vw, 56px);
+    letter-spacing: -.035em;
+}
+.cover-team > p { font-size: clamp(18px, 1.75vw, 28px); margin: 0 0 2rem; text-wrap: balance; }
+.cover-team strong { color: #6b3fde; }
+.cover-team li { text-align: center; margin: 0; }
+.cover-team .portrait {
+    display: grid;
+    place-items: center;
+    width: min(80%, 14rem);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    overflow: hidden;
+    margin: auto;
+    background: #ede5fa;
+    color: #6034bd;
+    font-size: clamp(2rem, 3.5vw, 3.5rem);
+    font-weight: 600;
+}
+.cover-team img { width: 100%; height: 100%; object-fit: cover; filter: grayscale(1); }
+.cover-team h3 {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    font-size: clamp(1.13rem, 1.65vw, 1.55rem);
+    margin: 0;
+    padding: 1rem 0 .25rem;
+}
+.cover-team h3 a {
+    color: white;
+    background: #6b3fde;
+    font: bold .85em/1.2 Arial, sans-serif;
+    width: 1.2em;
+    border-radius: 4px;
+    text-decoration: none;
+}
+.cover-team h3 a:hover { background: #4924a0; }
+.cover-team li p { margin: 0; font-size: clamp(1rem, 1.3vw, 1.25rem); }
 @media (max-width: 1050px) {
-    #clear-about ol { grid-template-columns: repeat(2, 1fr); }
+    #clear-about ol, .cover-team ul { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 560px) {
-    #clear-about ol { grid-template-columns: 1fr; }
+    #clear-about ol, .cover-team ul { grid-template-columns: 1fr; }
+    .cover-team .portrait { width: 10rem; }
 }
 .cover-art { width: 100%; align-self: center; }
 .cover-art :is(svg, img) { width: 100%; height: auto; display: block; overflow: visible; }

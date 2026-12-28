@@ -11,6 +11,17 @@ def open_login() -> None:
     st.session_state.show_login = True
 
 
+def portrait(name: str) -> str:
+    """Use initials until a photo such as assets/team/daniyal-ahmad.jpg is available."""
+    stem = name.lower().replace(" ", "-")
+    for ext, mime in (("jpg", "jpeg"), ("jpeg", "jpeg"), ("png", "png"), ("webp", "webp")):
+        path = ASSETS / "team" / f"{stem}.{ext}"
+        if path.is_file():
+            data = base64.b64encode(path.read_bytes()).decode("ascii")
+            return f'<img src="data:image/{mime};base64,{data}" alt="">'
+    return "".join(word[0] for word in name.split())
+
+
 def step(title: str, description: str, path: str) -> str:
     """Draw a small line icon for each step without loading an external icon library."""
     icon = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"
@@ -49,6 +60,24 @@ steps = [
     ),
 ]
 
+members = [
+    ("Daniyal Ahmad", "heyydaniyal", "Data & modelling"),
+    ("Joana Martins", "joana-nobre-martins-7b6386276", "Systems integration"),
+    ("Maiara Almada", "maiara-almada", "Agent architecture"),
+    ("Mariana Martins", "mariana-martins-277354292", "AI agents & evaluation"),
+]
+profiles = "".join(
+    f"""<li>
+        <div class="portrait" aria-hidden="true">{portrait(name)}</div>
+        <h3>{name}
+            <a href="https://www.linkedin.com/in/{profile}/" target="_blank"
+               rel="noopener noreferrer" aria-label="{name} on LinkedIn">in</a>
+        </h3>
+        <p>{role}</p>
+    </li>"""
+    for name, profile, role in members
+)
+
 logo = base64.b64encode(HEADER_ICON_PATH.read_bytes()).decode("ascii")
 network = base64.b64encode((ASSETS / "network.svg").read_bytes()).decode("ascii")
 st.html(ASSETS / "landing.css")
@@ -77,6 +106,11 @@ st.html(f"""
     informed decisions.</p>
     <h2 id="clear-steps-title">How it works</h2>
     <ol aria-labelledby="clear-steps-title">{"".join(steps)}</ol>
+</section>
+<section class="cover-team" aria-labelledby="team-title">
+    <h2 id="team-title">Meet the team</h2>
+    <p>Four perspectives. One <strong>shared vision</strong> for CLEAR.</p>
+    <ul>{profiles}</ul>
 </section>
 <script>{(ASSETS / "landing.js").read_text(encoding="utf-8")}</script>
 """, unsafe_allow_javascript=True)
