@@ -1,33 +1,50 @@
-"""Sign-in page: the analyst picks their name before using the app."""
+"""Sign in to CLEAR using the analyst's local credentials."""
 
-from __future__ import annotations
+import base64
+import os
+from html import escape
+from urllib.parse import quote
 
 import auth
 import streamlit as st
-from styles import ai_notice
+from styles import ASSETS, HEADER_ICON_PATH
 
-from agents import config
+email = os.getenv("CLEAR_FEEDBACK_EMAIL", "").strip() or "clearsupportcenter@gmail.com"
+subject = quote("CLEAR password reset request")
+body = quote("Hello CLEAR team,\n\nPlease help me reset my password.\nUsername: ")
+support = f"mailto:{quote(email, safe='@.+-_')}?subject={subject}&body={body}"
+logo = base64.b64encode(HEADER_ICON_PATH.read_bytes()).decode("ascii")
 
-_, middle, _ = st.columns([1, 1.4, 1])
-with middle:
-    st.title("Who's reviewing?")
-    st.caption("CLEAR helps compliance analysts review anti-money-laundering alerts.")
-    ai_notice(
-        "You are using an AI system",
-        "CLEAR uses AI models to score transactions and to argue for and against each alert. "
-        "Its output supports your review; it can be wrong, and the decisions are yours.",
-    )
-    with st.form("sign_in", border=False):
-        name = st.selectbox("Your name", config.ANALYSTS, index=None, placeholder="Choose…")
-        submitted = st.form_submit_button("Continue", type="primary", width="stretch")
-    st.caption(
-        "Your name is saved with each decision you make, as an audit trail of who decided "
-        "what, and is shown on the Dashboard. It is kept for this browser tab only until you "
-        "switch analyst or close the tab."
-    )
+st.html(ASSETS / "login.css")
+st.html(f'<div class="login-brand"><img src="data:image/png;base64,{logo}" alt="">CLEAR</div>')
+st.button("← Back to home", key="back_home", type="tertiary", on_click=st.session_state.clear)
+
+with st.container(key="login_panel"):
+    st.html("<h1>Welcome back</h1><p>Sign in to your analyst workspace.</p>")
+    with st.form("sign_in", border=False, clear_on_submit=True):
+        username = st.text_input(
+            "Username",
+            placeholder="Enter your username",
+            autocomplete="username",
+            key="login_username",
+        )
+        password = st.text_input(
+            "Password",
+            type="password",
+            placeholder="Enter your password",
+            autocomplete="current-password",
+            key="login_password",
+        )
+        st.html(f'<a class="reset-link" href="{escape(support)}">Forgot password?</a>')
+        status = st.empty()
+        submitted = st.form_submit_button("Sign In", type="primary", width="stretch")
     if submitted:
-        if name is None:
-            st.warning("Choose your name to continue.")
+        if not username.strip() or not password:
+            status.warning("Enter your username and password.")
         else:
-            auth.sign_in(name)
-            st.rerun()
+            # Keep feedback visible near the button while the server checks the password.
+            status.info("Signing in…")
+            if auth.sign_in(username, password):
+                status.success("Signed in. Opening Alerts…")
+                st.rerun()
+            status.error("Invalid username or password. Please try again.")

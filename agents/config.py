@@ -58,11 +58,10 @@ DECISIONS_DB_PATH = Path(
     os.getenv("DECISIONS_DB_PATH", str(ROOT / "data" / "analyst_decisions.sqlite3"))
 )
 
-# The analysts who can sign in to the app, comma-separated. Each decision is saved with the
-# analyst's name. Picking a name is an identity label for the audit trail, not authentication.
+# Short names accepted on saved decisions. The app verifies credentials separately.
 ANALYSTS = tuple(
     name.strip()
-    for name in os.getenv("ANALYSTS", "Maiara,Joana,Mariana,Daniyal").split(",")
+    for name in os.getenv("ANALYSTS", "Maiara,Joana,Mariana,Daniyal,Demo").split(",")
     if name.strip()
 )
 if not ANALYSTS:

@@ -34,13 +34,43 @@ small example data, and skip the MongoDB tests when `MONGODB_URI` is not set.
 uv run streamlit run aml/app/main.py
 ```
 
-The app first asks **who is reviewing**: the analyst picks their name from `ANALYSTS` (in
-`.env`; by default Maiara, Joana, Mariana and Daniyal). Each decision is saved with that name,
-for the audit trail and the dashboard. The name is kept for the browser tab only, and
-**Switch** (top right) chooses another analyst and clears the conversation with the assistant.
-This labels who decided; it is **not authentication**, since anyone can pick any name.
+### Analyst sign-in
 
-**Personal data.** The only personal data CLEAR stores is the analyst's first name on each
+Before the first run, configure the five password hashes in your private root `.env`.
+For a shared installation, get the hashes from the team through a private channel.
+For an independent installation, generate passwords once in a private terminal:
+
+```powershell
+uv run python -m scripts.setup_login
+```
+
+The command prints only newly generated passwords and stores salted scrypt hashes.
+Save the passwords in a password manager and share each one privately with its owner.
+Restart Streamlit after configuration changes. Missing or invalid hashes disable sign-in
+for the affected account. Never commit credentials or paste them into chat or logs.
+
+| Username | Hash variable | Decision label |
+|---|---|---|
+| mariana.martins | MARIANA_PASSWORD_HASH | Mariana |
+| joana.martins | JOANA_PASSWORD_HASH | Joana |
+| maiara.almada | MAIARA_PASSWORD_HASH | Maiara |
+| daniyal.ahmad | DANIYAL_PASSWORD_HASH | Daniyal |
+| demo | DEMO_PASSWORD_HASH | Demo |
+
+If you override `ANALYSTS`, include each enabled decision label, including `Demo`.
+All accounts have full access. Demo decisions affect the audit trail and dashboards,
+and the demo account can make paid model calls.
+
+**Forgot password?** opens an email draft to CLEAR support. After verifying the requester,
+the operator can run `uv run python -m scripts.setup_login --reset demo` (replace `demo`
+with the target username). Update the matching hash on all installations, restart them
+and deliver the new password privately. Never request the old password by email.
+
+Use the initials menu to sign out and clear the session. Refreshing the page requires
+a new login. This prototype allows unlimited attempts. Restrict access to trusted users
+and add rate limiting before public deployment.
+
+**Personal data.** CLEAR records the analyst's short name on each
 decision they save, needed to know who decided what. It is kept with the decision, which is
 never edited or deleted, as an audit trail. The transactions are the synthetic IBM AML dataset.
 
@@ -68,7 +98,7 @@ red-green colour-blind readers can tell them apart.
 
 | What | Where | In git |
 |---|---|---|
-| Transactions (the model's subsample, 750,045 transfers, 1–10 Sep 2022) | MongoDB Atlas, `clear.transactions`; or the local files `aml/data/processed/sample/group/*.parquet` | No |
+| Transactions (the model's subsample, 750,045 transfers, 1â€“10 Sep 2022) | MongoDB Atlas, `clear.transactions`; or the local files `aml/data/processed/sample/group/*.parquet` | No |
 | Analyst decisions | MongoDB Atlas, `clear.analyst_decisions`; or the local SQLite file `data/analyst_decisions.sqlite3` | No |
 | Completed agent reviews | MongoDB Atlas, `clear.reviews`; or the same local SQLite file | No |
 | What the model needs to score an alert's day, and the list of alerts | `aml/serving/` (meta, features and `alerts.parquet`, without labels) and `aml/models/txn_scorer.joblib` | Yes |
@@ -139,6 +169,7 @@ Streamlit Community Cloud runs the app from this GitHub repository, free.
    TRACE_CONTENT = "false"
    ```
 
+   Add the five hash variables above as quoted TOML strings in Secrets too.
    Community Cloud gives them to the app as environment variables, so `agents/config.py`
    reads them as it reads `.env`. Leave out a line you have no value for. Never commit these
    values.

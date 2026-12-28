@@ -298,7 +298,7 @@ def _record_analyst_decision(
     if not analyst:
         raise ToolExecutionError(
             "No analyst is signed in, so the decision cannot be saved. Ask the analyst to "
-            "choose their name in the app first."
+            "sign in to the app first."
         )
     row_id = _row_id(arguments)
     decision = arguments.get("decision")
