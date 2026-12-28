@@ -1,4 +1,4 @@
-"""Sign in to CLEAR using the analyst's local credentials."""
+"""Sign in to CLEAR using the analyst's MongoDB account."""
 
 import base64
 import os
@@ -26,14 +26,12 @@ with st.container(key="login_panel"):
             "Username",
             placeholder="Enter your username",
             autocomplete="username",
-            key="login_username",
         )
         password = st.text_input(
             "Password",
             type="password",
             placeholder="Enter your password",
             autocomplete="current-password",
-            key="login_password",
         )
         st.html(f'<a class="reset-link" href="{escape(support)}">Forgot password?</a>')
         status = st.empty()
@@ -44,7 +42,12 @@ with st.container(key="login_panel"):
         else:
             # Keep feedback visible near the button while the server checks the password.
             status.info("Signing in…")
-            if auth.sign_in(username, password):
-                status.success("Signed in. Opening Alerts…")
-                st.rerun()
-            status.error("Invalid username or password. Please try again.")
+            try:
+                signed_in = auth.sign_in(username, password)
+            except auth.AuthenticationUnavailable:
+                status.error("Sign-in is temporarily unavailable. Please try again later.")
+            else:
+                if signed_in:
+                    status.success("Signed in. Opening Alerts…")
+                    st.rerun()
+                status.error("Invalid username or password. Please try again.")

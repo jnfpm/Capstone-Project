@@ -325,7 +325,7 @@ def _record_analyst_decision(
         saved = record_decision(row_id, str(decision), note, store, analyst=analyst)
     except STORE_ERRORS as error:
         raise ToolExecutionError(f"Could not save the decision: {error}") from error
-    except ValueError as error:  # e.g. a name no longer in config.ANALYSTS
+    except ValueError as error:
         raise ToolExecutionError(f"The decision was not saved: {error}") from error
     return {
         "status": "recorded",

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from agents import chat_tools, config
+from agents import chat_tools
 from agents.case_context import CaseContext
 from agents.chat_agent import execute_tool
 from agents.chat_tools import make_chat_tools
@@ -96,9 +96,9 @@ class _TempDecisionStore(unittest.TestCase):
         chat_tools._CASE_CACHE.clear()
         self.temp_dir = tempfile.TemporaryDirectory()
         db_path = Path(self.temp_dir.name) / "decisions.sqlite3"
-        self.store = ParquetStore(files=(), decisions_path=db_path)
+        self.store = ParquetStore(files=(), decisions_path=db_path, analyst_labels=("Alex", "Sam"))
         # Stands in for the app's session: a test changes self.analyst to switch analyst.
-        self.analyst = config.ANALYSTS[0]
+        self.analyst = "Alex"
         self.tools = make_chat_tools(self.store, lambda: self.analyst)
 
     def tearDown(self):
@@ -347,9 +347,9 @@ class DecisionAnalystTests(_TempDecisionStore):
 
     def test_after_a_switch_the_next_decision_has_the_new_name(self):
         self.record()
-        self.analyst = config.ANALYSTS[-1]  # the same tools, another analyst signed in
+        self.analyst = "Sam"  # the same tools, another analyst signed in
 
-        self.assertEqual(self.record()["decision"]["analyst"], config.ANALYSTS[-1])
+        self.assertEqual(self.record()["decision"]["analyst"], "Sam")
 
     def test_a_name_given_by_the_model_is_ignored(self):
         result = self.record(analyst="Someone Else")

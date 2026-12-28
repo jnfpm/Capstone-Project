@@ -2,7 +2,7 @@
 
 Decisions are appended, never edited or deleted: changing a decision adds a new one, and the
 newest is the current decision. Earlier decisions therefore stay available as an audit trail.
-Each decision names the analyst who made it, one of config.ANALYSTS.
+Each decision names the analyst who made it using their stable label.
 """
 
 from __future__ import annotations
@@ -10,8 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Literal, get_args
-
-from agents import config
 
 if TYPE_CHECKING:  # only for the annotations: store.py imports this module
     from agents.store import Store
@@ -52,8 +50,8 @@ def record_decision(
         raise ValueError(f"decision must be one of: {', '.join(DECISION_VALUES)}.")
     if not isinstance(note, str) or len(note) > MAX_NOTE_LENGTH:
         raise ValueError(f"note must be text of at most {MAX_NOTE_LENGTH} characters.")
-    if analyst not in config.ANALYSTS:
-        raise ValueError(f"analyst must be one of: {', '.join(config.ANALYSTS)}.")
+    if not isinstance(analyst, str) or not analyst.strip() or analyst not in store.analyst_labels():
+        raise ValueError("Unknown analyst.")
 
     saved = AnalystDecision(
         row_id=row_id,
