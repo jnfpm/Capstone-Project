@@ -11,7 +11,7 @@ from agents import chat_tools
 from agents.case_context import CaseContext
 from agents.chat_agent import execute_tool
 from agents.chat_tools import make_chat_tools
-from agents.contracts import AgentReport, Evidence, Finding
+from agents.contracts import AgentReport, Evidence, Finding, MediatorFinding, MediatorResolution
 from agents.orchestrator import DebateResult
 from agents.service import AlertCase, AlertReview
 from agents.store import ParquetStore
@@ -33,8 +33,14 @@ def _fake_case(row_id=11):
     )
 
 
-def _fake_review(row_id=11):
+def _fake_review(row_id=11, *, complete=True):
+    """A finished mediated review, or one whose debate stopped before the mediator."""
     finding = Finding(claim="A test claim.", evidence_ids=["alert-11-amount"])
+    mediation = MediatorResolution(
+        "mediator",
+        [MediatorFinding(1, "supported", "Recorded.", ["alert-11-amount"], [])],
+        summary="The claim matches the record.",
+    )
     return AlertReview(
         alert_id=str(row_id),
         score=0.9,
@@ -42,7 +48,11 @@ def _fake_review(row_id=11):
         debate=DebateResult(
             prosecution=AgentReport(agent="prosecution", findings=[finding]),
             defense=AgentReport(agent="defense", findings=[finding]),
+            rounds_completed=2 if complete else 0,
+            stop_reason="no_pending_objections" if complete else "error",
+            failed_stage=None if complete else "defense_reply",
         ),
+        mediation=mediation if complete else None,
     )
 
 
@@ -145,6 +155,35 @@ class ReviewCacheTests(_TempDecisionStore):
         self.assertEqual(failed, {"error": "not an alert"})
         self.assertFalse(retried["from_cache"])
         self.assertEqual(review.call_count, 2)
+
+    def test_complete_review_says_so(self):
+        with patch("agents.service.review_alert", return_value=_fake_review()):
+            result = execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        self.assertTrue(result["review_complete"])
+        self.assertIsNone(result["incomplete_note"])
+        self.assertEqual(result["mediation_summary"], "The claim matches the record.")
+
+    def test_incomplete_review_is_flagged_and_not_cached(self):
+        # The debate stopped, so there is no mediator assessment. The chat must be
+        # told, and asking again must run the review again instead of reusing it.
+        with patch(
+            "agents.service.review_alert",
+            side_effect=[_fake_review(complete=False), _fake_review()],
+        ) as review:
+            incomplete = execute_tool("review_alert", {"row_id": 11}, self.tools)
+            retried = execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        self.assertFalse(incomplete["review_complete"])
+        self.assertEqual(incomplete["failed_stage"], "defense_reply")
+        self.assertEqual(incomplete["stop_reason"], "error")
+        self.assertEqual(incomplete["mediation"], [])
+        self.assertIn("no mediator assessment", incomplete["incomplete_note"])
+        # The valid independent reports are still shown.
+        self.assertEqual(len(incomplete["prosecution"]), 1)
+        self.assertEqual(review.call_count, 2)
+        self.assertFalse(retried["from_cache"])
+        self.assertTrue(retried["review_complete"])
 
 
 class RecordDecisionToolTests(_TempDecisionStore):

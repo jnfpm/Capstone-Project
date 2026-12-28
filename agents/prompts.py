@@ -386,6 +386,14 @@ MEDIATOR_SYSTEM_PROMPT = (
     "fact the evidence can prove. Rate only the factual statements and stated "
     "limitations the finding relies on, and say in the assessment that the "
     "decision to act belongs to the analyst.\n"
+    # In validation run 3519372 v3 and both planted-error probe runs, Defense
+    # skipped findings and the assessment did not say so. In test run 4831090
+    # a revise was reported as "withdrawn".
+    "In each assessment, say in one sentence how the debate treated the finding: "
+    "whether Defense agreed, qualified or disagreed, or did not address it, and "
+    "whether Prosecution maintained, revised or withdrew it. Use the recorded "
+    "positions, not other words for them. If Defense did not address a finding, "
+    "say so; its silence is not agreement.\n"
     # The same runs asked about ownership and purpose under every finding.
     "Put questions that apply to the whole case, such as account ownership, the "
     "purpose of the transfers or fuller transaction history, once in the "
@@ -431,11 +439,21 @@ def build_mediator_prompt(
         "open_questions": ["What question applies to the whole case?"],
         "summary": "Two to four sentences on the outcomes above, with no new facts.",
     }
-    # The final defense turn may skip a pending point (validation run 3254461).
+    # Defense may skip findings in its reply (validation run 3519372 v3).
     skipped = ""
+    addressed = {item.prosecution_finding for item in reply.replies}
+    unaddressed = [number for number in range(1, len(prosecution.findings) + 1)
+                   if number not in addressed]
+    if unaddressed:
+        numbers = ", ".join(str(number) for number in unaddressed)
+        skipped = (
+            f"Findings the defense reply did not address: {numbers}. "
+            "Say so in their assessments.\n"
+        )
+    # The final defense turn may skip a pending point (validation run 3254461).
     if unanswered:
         numbers = ", ".join(str(number) for number in sorted(unanswered))
-        skipped = (
+        skipped += (
             f"Pending findings with no final defense response: {numbers}. "
             "Assess them from the turns above; the missing reply is not agreement.\n"
         )

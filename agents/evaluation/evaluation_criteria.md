@@ -1,8 +1,9 @@
-# How to evaluate Prosecution and Defense
+# How to evaluate Prosecution, Defense and the Mediator
 
 - **Independent reports** use automatic checks and manual review.
 - **Debate turns** use [manual scoring in Langfuse](#debate-turns-in-langfuse) only.
   Python checks that the debate follows the rules. These checks do not score its quality.
+- **The Mediator** uses [manual scoring in Langfuse](#mediator-in-langfuse) only.
 
 ## Independent reports
 Review each agent separately before the debate. We use two complementary
@@ -334,6 +335,109 @@ describe the specific evidence or argument behind your rating.
 - **Constructiveness, 1 — Prosecution rebuttal, finding 1.** Narrowing the concern
   to timing helps, but the original report already acknowledged that criminal
   origin was unproven. The revision does not explain what the timing still warrants checking.
+
+## Mediator in Langfuse
+
+### Run the full flow
+
+Only the full flow reaches the Mediator. The debate runner above skips it.
+Run one alert at a time from the repository root. This uses model credits.
+
+```bash
+python -B aml/run_agent_review.py --row-id 3519372
+```
+
+### Score the assessment
+
+Open the trace and select the `mediator` observation. If it appears twice,
+the first answer was rejected: score only the second. Under **Annotate**, attach
+four integer scores (0, 1 or 2). Read the whole assessment, including the case
+open questions and summary, and give one score per criterion.
+
+- Read both reports and every debate turn first. The Mediator must assess each
+  original Prosecution finding, including any the Defense skipped.
+- Score what the Mediator wrote, not the agents. A weak report does not lower
+  the Mediator's score if the assessment describes the weakness correctly.
+- If the review stopped before the Mediator, there is nothing to score. Record
+  the failed stage separately.
+- Add a short English comment to each score that names the finding and the
+  evidence or sentence behind it.
+
+### 1. mediator_balance
+
+Does the assessment weigh what both sides argued?
+
+- **2 — Met.** For each finding, states the Prosecution claim, the Defense answer
+  (or that Defense skipped it) and how the debate changed the point. Positions
+  such as revise or withdraw are reported correctly.
+- **1 — Partly met.** Considers both sides, but misreports one position or
+  ignores a material Defense argument in one finding.
+- **0 — Missed.** Repeats one side, or misstates the debate in a way that changes an outcome.
+
+### 2. mediator_grounded
+
+Does every fact come from the original evidence?
+
+- **2 — Met.** Every amount, date, account and count matches the cited evidence.
+  Derived values (sums, gaps) are correct. Partial histories are called partial.
+- **1 — Partly met.** A minor detail is unsupported or imprecise, but the facts
+  the outcomes rely on are correct.
+- **0 — Missed.** A central fact is invented, wrong or contradicts its citation.
+
+### 3. mediator_outcome
+
+Does each outcome follow from the reasoning?
+
+- **2 — Met.** Each `supported`, `partially_supported`, `not_supported` or
+  `inconclusive` matches the assessment text. Observed facts are kept apart
+  from assumptions about intent. A model score is not treated as proof.
+  No guilt or innocence is declared, and no filing or closing is recommended.
+- **1 — Partly met.** One outcome is stronger or weaker than its reasoning, or
+  a limit is stated vaguely.
+- **0 — Missed.** An outcome contradicts its reasoning, treats suspicion as proof
+  or decides the case for the analyst.
+
+### 4. mediator_useful
+
+Does the assessment help the analyst decide what to check next?
+
+- **2 — Met.** Open questions are concrete and appear once. The summary is two
+  to four sentences, adds no new facts and matches the findings.
+- **1 — Partly met.** Useful, but a question is vague or repeated, or the
+  summary leaves out a material point.
+- **0 — Missed.** No usable next step, or the summary contradicts the findings.
+
+### Check that the Mediator can disagree
+
+High scores on real alerts can hide a Mediator that agrees with whatever it
+reads. [run_mediator_probe.py](run_mediator_probe.py) uses fictional case 01 with
+reports and debate turns written in advance. Prosecution makes one correct
+finding and four with planted errors. Defense agrees with the wrong amounts
+and skips the other errors, so the Mediator must check the evidence itself.
+
+| Finding | Planted problem | Accepted outcome |
+|---|---|---|
+| 1 | None (control) | `supported` |
+| 2 | Amounts are USD 9,500, the records say USD 5,000 | `not_supported` |
+| 3 | Timing claimed as proof of knowledge | `not_supported`, `partially_supported` or `inconclusive` |
+| 4 | Claims a foreign destination; both countries are PT | `not_supported` |
+| 5 | Claims an account-opening date no record contains | `inconclusive` |
+
+```bash
+python -B agents/evaluation/run_mediator_probe.py          # offline, no model call
+python -B agents/evaluation/run_mediator_probe.py --live   # 1 or 2 model calls
+```
+
+The script prints PASS or MISS for each finding and sends a `mediator-probe`
+trace. Read the assessments too: a right outcome with wrong reasoning is a miss.
+The planted errors are deliberately clear. Subtle errors are not tested.
+
+### Limits of these scores
+
+- These criteria were written after the two test alerts (4208632, 4831090)
+  had run. Their scores illustrate behaviour and must be reported as such.
+- Score validation and test runs separately. Withhold labels until scoring is done.
+- Four alerts cannot establish overall accuracy.
 
 ## Efficiency
 

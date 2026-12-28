@@ -152,11 +152,28 @@ def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, objec
             ValueError,
         ) as error:
             raise ToolExecutionError(str(error)) from error
-        _remember(_REVIEW_CACHE, row_id, result)
+        # An incomplete review (the debate or the mediator failed) is returned but
+        # not saved, so asking again runs it again. Saving it would serve a review
+        # with no mediator assessment as if it were finished.
+        if result.mediation is not None:
+            _remember(_REVIEW_CACHE, row_id, result)
 
+    debate = result.debate
+    complete = result.mediation is not None
     return {
         "alert_id": result.alert_id,
         "from_cache": from_cache,
+        # Tell the agent plainly when there is no assessment, and why, so a
+        # partial review is never presented as complete.
+        "review_complete": complete,
+        "stop_reason": debate.stop_reason,
+        "failed_stage": debate.failed_stage,
+        "rounds_completed": debate.rounds_completed,
+        "incomplete_note": None if complete else (
+            f"The review stopped at {debate.failed_stage or 'the debate'} and has no mediator "
+            "assessment. It is incomplete: the reports and turns shown are the valid ones. "
+            "It was not saved, so asking again runs a new review (more model calls)."
+        ),
         # Keep new citations readable even when the review comes from cache.
         "cited_evidence": _cited_evidence(result),
         "score": result.score,
@@ -321,9 +338,11 @@ def make_chat_tools(store: Store) -> tuple[ChatTool, ...]:
         ChatTool(
             name="review_alert",
             description=(
-                "Run the full prosecution, defense, reply, and mediator review for one alert row_id. "
-                "The first review of an alert can make up to 18 additional model calls; later "
-                "calls for the same alert return the saved review (from_cache=true) at no cost."
+                "Run the full prosecution, defense, two-round debate and mediator review for one "
+                "alert row_id. The first review of an alert can make up to 24 additional model "
+                "calls; later calls for the same alert return the saved review (from_cache=true) "
+                "at no cost. If review_complete is false, there is no mediator assessment: say "
+                "so and explain incomplete_note."
             ),
             parameters={
                 "type": "object",

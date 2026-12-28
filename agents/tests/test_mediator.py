@@ -238,6 +238,57 @@ class MediatorTests(unittest.TestCase):
         )
         self.assertEqual(list(example), ["agent", "findings", "open_questions", "summary"])
 
+    def test_prompt_names_findings_the_defense_skipped(self):
+        prosecution = AgentReport("prosecution", [
+            *self.prosecution.findings,
+            Finding("The transfer was sent at night.", ["tx-1"]),
+            Finding("The transfer was large.", ["tx-1"]),
+        ])
+        captured = {}
+
+        def fake_generator(system_prompt, user_prompt):
+            captured["system"] = system_prompt
+            captured["user"] = user_prompt
+            return json.dumps({
+                "agent": "mediator",
+                "findings": [
+                    {"prosecution_finding": n, "outcome": "inconclusive",
+                     "assessment": "Defense did not address it.", "evidence_ids": ["tx-1"],
+                     "open_questions": [f"Question {n}?"]}
+                    for n in (1, 2, 3)
+                ],
+                "open_questions": [],
+                "summary": "Open.",
+            })
+
+        generate_mediator_resolution(
+            self.evidence, prosecution, self.defense, self.reply,
+            text_generator=fake_generator,
+        )
+        self.assertIn("If Defense did not address a finding, say so", captured["system"])
+        self.assertIn("Use the recorded positions", captured["system"])
+        self.assertIn("Findings the defense reply did not address: 2, 3.", captured["user"])
+
+        captured.clear()
+        generate_mediator_resolution(
+            self.evidence, self.prosecution, self.defense, self.reply,
+            text_generator=lambda system, user: (
+                captured.update(user=user) or self._answer_for_one()
+            ),
+        )
+        self.assertNotIn("did not address", captured["user"])
+
+    def _answer_for_one(self):
+        return json.dumps({
+            "agent": "mediator",
+            "findings": [{
+                "prosecution_finding": 1, "outcome": "supported",
+                "assessment": "Recorded.", "evidence_ids": ["tx-1"], "open_questions": [],
+            }],
+            "open_questions": [],
+            "summary": "Supported.",
+        })
+
     def test_mediated_entrypoint_keeps_debate_and_resolution_separate(self):
         debate = DebateResult(
             self.prosecution, self.defense, defense_reply=self.reply

@@ -65,22 +65,36 @@ Runs the existing mediated review for one model alert by calling
 - **Returns**
   - Alert ID, model score and reasons, prosecution and defense findings, the
     defense reply, and mediator assessments with evidence IDs and open questions.
+  - `mediation_open_questions` (questions for the whole case) and
+    `mediation_summary` (the mediator's short case summary).
+  - `review_complete`, `stop_reason`, `failed_stage`, `rounds_completed` and
+    `incomplete_note`: whether the review reached a mediator assessment and, if
+    not, where it stopped.
 - **Failures**
   - Returns an error if the row is missing, is not an eligible model alert,
     required local data is unavailable, the store cannot be reached, or a
-    model request fails.
+    model request fails while the case is prepared or the reports are written.
+  - If a debate turn or the mediator fails twice, the tool does not return an
+    error: it returns the valid reports and turns with `review_complete: false`,
+    an empty `mediation` and an `incomplete_note`, so the agent can tell the
+    analyst that the review is incomplete.
 - **External calls**
-  - A successful mediated review can make up to 18 model calls, in addition to
-    the chat request. The application asks the user to agree to the provider-data
-    notice before enabling chat.
+  - A mediated review can make up to 24 model calls (20, plus one repeat of
+    each debate turn and of the mediator if its answer is rejected), in
+    addition to the chat request. Live reviews have used 14 to 16. The
+    application asks the user to agree to the provider-data notice before
+    enabling chat.
 - **Saved reviews**
   - A successful review is kept in memory, and asking for the same alert again
     returns it with `from_cache: true` and no model calls. Up to 32 alerts are
-    kept, shared by all conversations, until the app restarts. A failed review
-    is not saved, so asking again runs it again.
+    kept, shared by all conversations, until the app restarts. A failed or
+    incomplete review (`review_complete: false`) is not saved, so asking again
+    runs it again.
 - **Retries**
-  - The tool is not automatically retried. The provider SDK retries temporary
-    network errors itself. Repeating a failed review can make more provider
+  - The tool is not automatically retried. Inside the review, each debate turn
+    and the mediator are asked once more, with the same prompt, if the answer is
+    rejected or the call fails. The provider SDK retries temporary network
+    errors itself. Repeating a failed review can make more provider
     calls and incur additional cost.
 
 ## `search_regulations`

@@ -87,6 +87,12 @@ When a finding is an overall assessment or recommendation, such as "further
 review is warranted", the mediator rates only the facts and limitations it
 relies on and says that the decision to act belongs to the analyst.
 
+Each assessment also says in one sentence how the debate treated the finding,
+using the recorded positions (for example, Defense qualified and Prosecution
+revised). The mediator prompt lists the findings the defense reply skipped, so
+the assessment can say that Defense did not address them. Silence is not
+agreement.
+
 `MediatorResolution` also has case-level fields. `open_questions` holds the
 questions that apply to the whole case (ownership, purpose of the transfers,
 fuller history) once; a finding's own `open_questions` hold only questions
