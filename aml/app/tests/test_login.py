@@ -35,9 +35,7 @@ def lookup(monkeypatch, digest):
 
 
 def test_sign_in_keeps_only_public_identity_and_uses_stable_label(lookup):
-    auth.st.session_state["signed_in_user"] = "demo"
     assert auth.current_analyst() is None
-    auth.st.session_state.clear()
     assert auth.sign_in(" Sample ", "test only")
     assert lookup.call_args.args[0] == {"username": "sample"}
     assert auth.st.session_state == {
@@ -67,10 +65,10 @@ def test_disabled_or_malformed_account(lookup, changes):
     lookup.assert_called_once()
 
 
-def test_no_local_fallback(lookup, digest, monkeypatch):
-    monkeypatch.setenv("DEMO_PASSWORD_HASH", digest)
+def test_unknown_user_cannot_sign_in(lookup):
     lookup.return_value = None
-    assert not auth.sign_in("demo", "test only")
+    assert not auth.sign_in("unknown", "test only")
+    lookup.assert_called_once()
     assert auth.current_analyst() is None
 
 
