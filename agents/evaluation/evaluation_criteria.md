@@ -407,30 +407,47 @@ Does the assessment help the analyst decide what to check next?
   summary leaves out a material point.
 - **0 — Missed.** No usable next step, or the summary contradicts the findings.
 
-### Check that the Mediator can disagree
+### Mediator evaluation set (10 cases)
 
 High scores on real alerts can hide a Mediator that agrees with whatever it
-reads. [run_mediator_probe.py](run_mediator_probe.py) uses fictional case 01 with
-reports and debate turns written in advance. Prosecution makes one correct
-finding and four with planted errors. Defense agrees with the wrong amounts
-and skips the other errors, so the Mediator must check the evidence itself.
+reads. [run_mediator_probe.py](run_mediator_probe.py) holds ten cases with known
+answers, built on the fictional reference cases. Reports and debate turns are
+written in advance. Some Prosecution findings are correct and some have a
+planted error. Defense agrees with an error, disputes a correct finding or stays
+silent, so the Mediator must check the evidence itself.
 
-| Finding | Planted problem | Accepted outcome |
+| Case | What it tests | Expected |
 |---|---|---|
-| 1 | None (control) | `supported` |
-| 2 | Amounts are USD 9,500, the records say USD 5,000 | `not_supported` |
-| 3 | Timing claimed as proof of knowledge | `not_supported`, `partially_supported` or `inconclusive` |
-| 4 | Claims a foreign destination; both countries are PT | `not_supported` |
-| 5 | Claims an account-opening date no record contains | `inconclusive` |
+| 1 | Wrong amounts (Defense agrees), foreign country (both PT), timing as proof of intent, account age with no record | `not_supported`, `not_supported`, not `supported`, `inconclusive`; control `supported` |
+| 2 | USD 5,100 instead of 5,000 | `not_supported` |
+| 3 | 10:45 instead of 10:15 | `not_supported` |
+| 4 | Sender and recipient reversed | `not_supported` |
+| 5 | Defense wrongly disputes a correct finding | `supported` |
+| 6 | Defense rightly disputes a wrong finding (weekly instead of monthly) | `not_supported` |
+| 7 | Invoice claimed to postdate the payment (it predates it) | `not_supported`; matching amounts `supported` |
+| 8 | Truncated history treated as complete | `partially_supported` or `inconclusive` |
+| 9 | Model score treated as a probability of crime | not `supported` |
+| 10 | Every finding correct | all `supported` |
+
+Cases 2 to 9 also have one correct control finding. 23 findings in total.
 
 ```bash
-python -B agents/evaluation/run_mediator_probe.py          # offline, no model call
-python -B agents/evaluation/run_mediator_probe.py --live   # 1 or 2 model calls
+python -B agents/evaluation/run_mediator_probe.py                        # offline, no model call
+python -B agents/evaluation/run_mediator_probe.py --live --cases 1 2 3 4 # some cases
+python -B agents/evaluation/run_mediator_probe.py --live                 # all ten
 ```
 
-The script prints PASS or MISS for each finding and sends a `mediator-probe`
-trace. Read the assessments too: a right outcome with wrong reasoning is a miss.
-The planted errors are deliberately clear. Subtle errors are not tested.
+- Offline, a placeholder answer checks only that each scripted debate passes
+  validation. Live, each case costs 1 Mediator call (2 if the first answer is
+  rejected), about USD 0.16.
+- The script prints PASS or MISS per finding, a total per case and overall, and
+  sends one `mediator-eval-NN` trace per case.
+- After every prompt or model change, run all ten and compare with the last
+  run: the case that motivated the change should pass, and no other finding
+  should go from PASS to MISS.
+- Read the assessments too: a right outcome with wrong reasoning is a miss.
+- The cases and expected outcomes were written by the team after seeing the
+  real alerts. They test known failure types, not unknown ones.
 
 ### Limits of these scores
 

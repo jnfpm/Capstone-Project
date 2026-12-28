@@ -19,6 +19,7 @@ from agents.contracts import (
     Finding,
     MediatorFinding,
     MediatorResolution,
+    ProsecutionRebuttal,
     ReplyFinding,
     validate_mediation,
 )
@@ -277,6 +278,60 @@ class MediatorTests(unittest.TestCase):
             ),
         )
         self.assertNotIn("did not address", captured["user"])
+
+    def test_prompt_names_findings_the_rebuttal_did_not_reply_to(self):
+        # Validation run 3391195: the rebuttal answered finding 1 only, and the
+        # mediator wrote "Prosecution maintained it" for findings 2 and 3.
+        prosecution = AgentReport("prosecution", [
+            *self.prosecution.findings,
+            Finding("The transfer was sent at night.", ["tx-1"]),
+            Finding("The transfer was large.", ["tx-1"]),
+        ])
+        reply = DefenseReply("defense", [
+            ReplyFinding(1, "qualify", "Not alone.", ["tx-1"]),
+            ReplyFinding(2, "agree", "Recorded.", ["tx-1"]),
+            ReplyFinding(3, "qualify", "Size alone is not unusual.", ["tx-1"]),
+        ])
+        rebuttal = ProsecutionRebuttal("prosecution", [
+            ReplyFinding(1, "revise", "Narrowed.", ["tx-1"]),
+        ])
+        captured = {}
+
+        def fake_generator(system_prompt, user_prompt):
+            captured["system"] = system_prompt
+            captured["user"] = user_prompt
+            return json.dumps({
+                "agent": "mediator",
+                "findings": [
+                    {"prosecution_finding": n, "outcome": "supported",
+                     "assessment": "Recorded.", "evidence_ids": ["tx-1"],
+                     "open_questions": []}
+                    for n in (1, 2, 3)
+                ],
+                "open_questions": [],
+                "summary": "Supported.",
+            })
+
+        generate_mediator_resolution(
+            self.evidence, prosecution, self.defense, reply,
+            rebuttal=rebuttal, text_generator=fake_generator,
+        )
+        self.assertIn("never that it maintained it", captured["system"])
+        self.assertIn("never more than four", captured["system"])
+        self.assertIn(
+            "Findings the prosecution rebuttal did not reply to: 2, 3.", captured["user"]
+        )
+        self.assertIn("Defense objections with no prosecution rebuttal: 3.", captured["user"])
+
+        captured.clear()
+        full = ProsecutionRebuttal("prosecution", [
+            ReplyFinding(n, "maintain", "Kept.", ["tx-1"]) for n in (1, 2, 3)
+        ])
+        generate_mediator_resolution(
+            self.evidence, prosecution, self.defense, reply,
+            rebuttal=full, text_generator=fake_generator,
+        )
+        self.assertNotIn("rebuttal did not reply to", captured["user"])
 
     def _answer_for_one(self):
         return json.dumps({

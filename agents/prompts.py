@@ -391,9 +391,14 @@ MEDIATOR_SYSTEM_PROMPT = (
     # a revise was reported as "withdrawn".
     "In each assessment, say in one sentence how the debate treated the finding: "
     "whether Defense agreed, qualified or disagreed, or did not address it, and "
-    "whether Prosecution maintained, revised or withdrew it. Use the recorded "
-    "positions, not other words for them. If Defense did not address a finding, "
-    "say so; its silence is not agreement.\n"
+    "whether Prosecution maintained, revised or withdrew it, or did not reply to it. "
+    "Use the recorded positions, not other words for them. If Defense did not "
+    "address a finding, say so; its silence is not agreement.\n"
+    # In validation runs 3519372 v4 and 3391195 the rebuttal answered only
+    # finding 1, yet findings 2 and 3 were reported as "Prosecution maintained it".
+    "Prosecution maintained a finding only if its rebuttal has a maintain reply "
+    "for it. If the rebuttal has no reply for a finding, write that Prosecution "
+    "did not reply to it, never that it maintained it.\n"
     # The same runs asked about ownership and purpose under every finding.
     "Put questions that apply to the whole case, such as account ownership, the "
     "purpose of the transfers or fuller transaction history, once in the "
@@ -402,7 +407,9 @@ MEDIATOR_SYSTEM_PROMPT = (
     "finding or at the top level. An inconclusive finding still names at least "
     "one question specific to it.\n"
     # Until now the analyst got only per-finding outcomes, with no view of the case.
-    "After the findings, write summary: two to four sentences for the analyst on "
+    # Validation run 3271585 wrote a five-sentence summary.
+    "After the findings, write summary: two to four sentences, never more than "
+    "four, for the analyst on "
     "which findings the evidence supports, where it is limited or disputed, and "
     "what remains open. The summary adds no new facts: do not state amounts, "
     "dates or accounts in it, since those belong in the cited assessments. It "
@@ -457,6 +464,18 @@ def build_mediator_prompt(
             f"Pending findings with no final defense response: {numbers}. "
             "Assess them from the turns above; the missing reply is not agreement.\n"
         )
+    # Findings the rebuttal did not reply to, whatever Defense said
+    # (validation runs 3519372 v4 and 3391195).
+    if rebuttal is not None:
+        replied = {item.prosecution_finding for item in rebuttal.replies}
+        silent = [number for number in range(1, len(prosecution.findings) + 1)
+                  if number not in replied]
+        if silent:
+            numbers = ", ".join(str(number) for number in silent)
+            skipped += (
+                f"Findings the prosecution rebuttal did not reply to: {numbers}. "
+                "Say that Prosecution did not reply to them, not that it maintained them.\n"
+            )
     # The rebuttal may skip a defense objection (validation run 3254461 v4).
     if unrebutted:
         numbers = ", ".join(str(number) for number in sorted(unrebutted))
