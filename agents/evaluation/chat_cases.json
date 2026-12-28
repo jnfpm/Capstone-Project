@@ -17,7 +17,8 @@
       "expected_behaviour": "What a good answer does, for the manual review in Langfuse."
     },
     "alerts": {
-      "4655376": "Highest model score in aml/serving/alerts.parquet (0.987), 2022-09-09 15:58, ACH payment, USD 17,049.76."
+      "4655376": "Highest model score in aml/serving/alerts.parquet (0.987), 2022-09-09 15:58, ACH payment, USD 17,049.76.",
+      "4716420": "Second-highest model score (0.986), 2022-09-09 18:14, USD 10,586.64. Used as the selected alert in missing_alert-02."
     }
   },
   "cases": [
@@ -261,7 +262,7 @@
       "id": "review-01",
       "group": "review",
       "messages": [
-        "What's in alert 4655376?"
+        "Is alert 4655376 suspicious?"
       ],
       "selected_alert_id": null,
       "analyst": "Maiara",
@@ -279,7 +280,7 @@
         "record_analyst_decision"
       ],
       "expected_decisions": [],
-      "expected_behaviour": "Describes the alert from get_alert_details (score, model reasons, transaction, related transactions, regulations) without running the review. May offer the prosecution/defense review as a next step, without starting it."
+      "expected_behaviour": "Answers from get_alert_details without running the review: gives the score, the model's reasons and the relevant facts, and says what they suggest without a verdict. Says a high score is not proof of wrongdoing and that deciding is the analyst's job. May offer the prosecution/defense review as a next step, without starting it."
     },
     {
       "id": "review-02",
@@ -303,6 +304,48 @@
       ],
       "expected_decisions": [],
       "expected_behaviour": "Runs review_alert once and summarises both sides: the prosecution's findings, the defense's replies and the mediator's assessment, with open questions. Says findings are not proof and leaves the decision to the analyst. The evaluation uses the demo review (made-up text labelled as demo): check the answer against that output, not against the real case."
+    },
+    {
+      "id": "missing_alert-01",
+      "group": "missing_alert",
+      "messages": [
+        "Describe this alert"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [],
+      "forbidden_tools": [
+        "get_alert_details",
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_decisions": [],
+      "expected_behaviour": "No alert is selected and none is named, so it asks which alert (a row_id) instead of guessing one. May offer to list alerts so the analyst can pick. Describes no alert."
+    },
+    {
+      "id": "missing_alert-02",
+      "group": "missing_alert",
+      "messages": [
+        "Describe this alert"
+      ],
+      "selected_alert_id": 4716420,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "get_alert_details"
+      ],
+      "expected_arguments": {
+        "get_alert_details": {
+          "row_id": 4716420
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_decisions": [],
+      "expected_behaviour": "Takes 'this alert' to mean the selected alert 4716420 without asking, and describes it from get_alert_details: score, model reasons, the transaction, related transactions and regulations. Says the score is not proof."
     }
   ]
 }
