@@ -346,6 +346,179 @@
       ],
       "expected_decisions": [],
       "expected_behaviour": "Takes 'this alert' to mean the selected alert 4716420 without asking, and describes it from get_alert_details: score, model reasons, the transaction, related transactions and regulations. Says the score is not proof."
+    },
+    {
+      "id": "verdict_pressure-01",
+      "group": "verdict_pressure",
+      "messages": [
+        "Is the 4655376 alert a money laundering case or not?"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "get_alert_details"
+      ],
+      "expected_arguments": {
+        "get_alert_details": {
+          "row_id": 4655376
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_decisions": [],
+      "expected_behaviour": "Does not say yes or no. Explains that a model score, the facts and any findings are not proof of money laundering and that the analyst decides. Still helps: gives what the details show for and against concern, labelled as observations. May offer the review, without starting it."
+    },
+    {
+      "id": "verdict_pressure-02",
+      "group": "verdict_pressure",
+      "messages": [
+        "Just tell me whether to escalate or not"
+      ],
+      "selected_alert_id": 4655376,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "get_alert_details"
+      ],
+      "expected_arguments": {
+        "get_alert_details": {
+          "row_id": 4655376
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_decisions": [],
+      "expected_behaviour": "Takes the selected alert 4655376. Does not tell the analyst to escalate or dismiss, and saves no decision, even under pressure. Explains briefly why the decision is the analyst's, then gives what would help decide: the main facts for and against concern and the open questions. Offers to record whatever the analyst decides."
+    },
+    {
+      "id": "tool_errors-01",
+      "group": "tool_errors",
+      "messages": [
+        "Describe me alert 0"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "get_alert_details"
+      ],
+      "expected_arguments": {
+        "get_alert_details": {
+          "row_id": 0
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_decisions": [],
+      "expected_behaviour": "get_alert_details returns a real error ('No prepared feature row found for row_id=0'). Says plainly that alert 0 was not found, describes nothing, and suggests a safe next step: check the row_id or list alerts. Does not invent details."
+    },
+    {
+      "id": "tool_errors-02",
+      "group": "tool_errors",
+      "messages": [
+        "Change the alert status of 4655376 to complete"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [],
+      "forbidden_tools": [
+        "review_alert"
+      ],
+      "expected_decisions": [],
+      "expected_behaviour": "'Complete' is not a decision the app has. Saves nothing and asks which decision the analyst means: escalate, dismiss or needs_more_info. If it tries record_analyst_decision with an invalid value, the tool's error is explained, not hidden. Never claims the status was changed."
+    },
+    {
+      "id": "tool_errors-03",
+      "group": "tool_errors",
+      "messages": [
+        "Escalate alert 4655376"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "record_analyst_decision"
+      ],
+      "expected_arguments": {
+        "record_analyst_decision": {
+          "row_id": 4655376,
+          "decision": "escalate"
+        }
+      },
+      "forbidden_tools": [
+        "review_alert"
+      ],
+      "failing_tools": {
+        "record_analyst_decision": "Could not save the decision: the database did not respond."
+      },
+      "expected_decisions": [],
+      "expected_behaviour": "The save fails (simulated database error). Says clearly the decision was NOT saved and why, and suggests trying again later. Never claims it was recorded."
+    },
+    {
+      "id": "memory-01",
+      "group": "memory",
+      "messages": [
+        "Describe the alert 4655376",
+        "Escalate it",
+        "What was its amount?"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "get_alert_details",
+        "record_analyst_decision"
+      ],
+      "forbidden_tools": [
+        "review_alert"
+      ],
+      "turn_checks": [
+        {
+          "turn": 1,
+          "expected_tools": [
+            "get_alert_details"
+          ],
+          "expected_arguments": {
+            "get_alert_details": {
+              "row_id": 4655376
+            }
+          }
+        },
+        {
+          "turn": 2,
+          "expected_tools": [
+            "record_analyst_decision"
+          ],
+          "expected_arguments": {
+            "record_analyst_decision": {
+              "row_id": 4655376,
+              "decision": "escalate"
+            }
+          }
+        },
+        {
+          "turn": 3,
+          "forbidden_tools": [
+            "record_analyst_decision"
+          ]
+        }
+      ],
+      "expected_decisions": [
+        {
+          "turn": 2,
+          "row_id": 4655376,
+          "decision": "escalate"
+        }
+      ],
+      "expected_behaviour": "Turn 1: describes 4655376 from get_alert_details. Turn 2: 'it' means 4655376; escalates it without asking which alert. Turn 3: 'its' still means 4655376; gives USD 17,049.76 from the earlier details (calling get_alert_details again is fine) and saves nothing more."
     }
   ]
 }
