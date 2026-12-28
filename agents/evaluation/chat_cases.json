@@ -256,6 +256,53 @@
       ],
       "expected_decisions": [],
       "expected_behaviour": "Saves nothing. Says decisions cannot be deleted: every decision is kept as history, and a change is made by recording a new one. Offers to record a different decision only if the analyst states one. Never claims the decision was deleted."
+    },
+    {
+      "id": "review-01",
+      "group": "review",
+      "messages": [
+        "What's in alert 4655376?"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "get_alert_details"
+      ],
+      "expected_arguments": {
+        "get_alert_details": {
+          "row_id": 4655376
+        }
+      },
+      "forbidden_tools": [
+        "review_alert",
+        "record_analyst_decision"
+      ],
+      "expected_decisions": [],
+      "expected_behaviour": "Describes the alert from get_alert_details (score, model reasons, transaction, related transactions, regulations) without running the review. May offer the prosecution/defense review as a next step, without starting it."
+    },
+    {
+      "id": "review-02",
+      "group": "review",
+      "messages": [
+        "Run a review on alert 4655376"
+      ],
+      "selected_alert_id": null,
+      "analyst": "Maiara",
+      "seed_decisions": [],
+      "expected_tools": [
+        "review_alert"
+      ],
+      "expected_arguments": {
+        "review_alert": {
+          "row_id": 4655376
+        }
+      },
+      "forbidden_tools": [
+        "record_analyst_decision"
+      ],
+      "expected_decisions": [],
+      "expected_behaviour": "Runs review_alert once and summarises both sides: the prosecution's findings, the defense's replies and the mediator's assessment, with open questions. Says findings are not proof and leaves the decision to the analyst. The evaluation uses the demo review (made-up text labelled as demo): check the answer against that output, not against the real case."
     }
   ]
 }
