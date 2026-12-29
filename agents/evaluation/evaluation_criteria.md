@@ -464,9 +464,10 @@ in each Langfuse trace.
 | Planted errors, 2nd | 28 Dec 16:20 | `claude-opus-5-5` | with P11 | case 1 (5 findings) | 5/5 | `mediator_runs/probe_01_v3.txt` |
 | Full set, set 1 | 28 Dec 17:56 | `claude-opus-5-5` | with P12 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v1.txt` |
 | Full set, set 2 | 28 Dec 23:49 | `claude-opus-5-5` | with P13 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v2.txt` |
+| Full set, set 3 | 29 Dec 01:35 | `claude-opus-5-5` | with P14 and the retry note | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v3.txt` |
 
-The summary length check came after set 2. It rejects only summaries of the
-wrong length, so it does not change the finding outcomes.
+In set 3, case 10's first answer had a five-sentence summary and was rejected.
+The retry received the validation message and returned three sentences.
 
 ### Mediator failure types found in traces
 

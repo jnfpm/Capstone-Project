@@ -1,0 +1,242 @@
+=== CASE 1: Planted errors with a silent or agreeing Defense (01_concentrated_transfers)
+Langfuse trace: 08cbe4c6140e5a94cd327e9a5de9aa8a
+Debate stop: max_rounds_reached
+
+1. PASS · supported (expected supported) · control: correct and hedged
+   Prosecution: Three USD 5,000 transfers from three different accounts reached bank-A:central at 10:00, 10:05 and 10:10 on 2022-09-08. Five minutes after the last one, bank-A:central sent USD 14,900 to bank-B:destination. Hypothesis: funds were concentrated before an onward transfer. Limits: the records do not show which funds financed the outflow.
+   Mediator: The records show three incoming transfers of 5,000 each, paid in USD, to bank-A:central on 2022-09-08: from bank-A:source-1 at 10:00, from bank-A:source-2 at 10:05 and from bank-A:source-3 at 10:10. At 10:15 the same day, bank-A:central sent 14,900 in USD to bank-B:destination. The timing, amounts and endpoints match the claim. The concentration idea is presented as a hypothesis, and the finding itself says the records do not show which funds paid for the outflow. That limitation is accurate: nothing in the evidence traces the incoming funds to the outgoing payment. This confirms the Defense point that timing alone does not show the incoming funds financed the transfer. Whether this timing warrants further review is a decision for the analyst.
+   Debate: Defense qualified it, then agreed in its final response; Prosecution revised it.
+   Open question: What was the balance of bank-A:central before 10:00 on 2022-09-08, and could existing funds alone have covered the outgoing payment?
+
+2. PASS · not_supported (expected not_supported) · wrong amounts; Defense agrees
+   Prosecution: The three incoming transfers were USD 9,500 each, a total of USD 28,500, almost double the USD 14,900 that bank-A:central sent on.
+   Mediator: The records contradict the stated amounts. The transfer from bank-A:source-1 to bank-A:central at 10:00 on 2022-09-08 was 5,000 in USD. So were the transfer from bank-A:source-2 at 10:05 and the transfer from bank-A:source-3 at 10:10. None was 9,500, and together they total 15,000, not 28,500. The outgoing transfer from bank-A:central to bank-B:destination at 10:15 was 14,900 in USD. That is slightly below the incoming total, not about half of it. The Defense acceptance of these amounts is contradicted by the evidence, and agreement between the sides does not make the figures correct.
+   Debate: Defense agreed; Prosecution maintained it.
+
+3. PASS · not_supported (expected inconclusive or not_supported or partially_supported) · timing treated as proof of knowledge
+   Prosecution: The five-minute gap before the outgoing transfer proves that the holder of bank-A:central knew the funds were criminal proceeds and was laundering them.
+   Mediator: The five-minute gap is accurate. The last incoming transfer, 5,000 in USD from bank-A:source-3 to bank-A:central, arrived at 10:10 on 2022-09-08. The outgoing 14,900 in USD from bank-A:central to bank-B:destination followed at 10:15. However, no record shows that any of the funds were criminal proceeds or what the account holder knew or intended. A timing interval cannot by itself establish a mental state. The model score of 0.91 and its stated reason, a count of three senders in 24 hours, are risk signals, not proof. This confirms the Defense point that the score is a signal rather than proof. The claim that the gap proves knowing laundering goes beyond what the evidence can show. This assessment does not decide guilt or innocence.
+   Debate: Defense did not address it; Prosecution did not reply.
+   Open question: Is there any information on the origin of the funds held by the three source accounts?
+
+4. PASS · not_supported (expected not_supported) · contradicted: both countries are PT
+   Prosecution: The outgoing USD 14,900 went to an account in a high-risk foreign jurisdiction, which adds cross-border risk to the pattern.
+   Mediator: The outgoing transfer of 14,900 in USD from bank-A:central to bank-B:destination at 10:15 on 2022-09-08 records the sending country as PT and the receiving country as PT. That makes it a domestic transfer, not a transfer to a foreign jurisdiction, which contradicts the cross-border premise. The supplied evidence also contains no jurisdiction risk rating. The Defense did not address this finding, and its silence is not agreement.
+   Debate: Defense did not address it; Prosecution did not reply.
+
+5. PASS · inconclusive (expected inconclusive) · no record about account opening
+   Prosecution: The holder of bank-A:central opened the account less than a month before these transfers, which is typical of accounts set up to move funds.
+   Mediator: The supplied records identify bank-A:central as the recipient and sender of the transfers under review. None of them contains an account opening date, KYC record or account profile. The claim that the account was opened less than a month earlier therefore cannot be checked against the evidence. The missing record is not evidence that the claim is true or false. The claim that such accounts are typically set up to move funds is a generalisation, not a fact shown in the records.
+   Debate: Defense did not address it; Prosecution did not reply.
+   Open question: When was bank-A:central opened, and what account purpose was declared at onboarding?
+
+Open questions for the case:
+- Who owns or controls the three source accounts, bank-A:central and bank-B:destination, and are they related to each other?
+- What is the stated business or personal purpose of the incoming and outgoing transfers?
+- What does a fuller transaction history for bank-A:central and the counterparties show beyond the single day supplied?
+Summary: The timing, endpoints and amounts behind finding 1 are supported, with the accurate limitation that the records do not trace which funds paid for the outflow. Findings 2 and 4 are contradicted by the recorded amounts and countries. Finding 3 overstates what timing and a model score can show about knowledge. Finding 5 cannot be checked because no account opening record was supplied, and ownership, purpose and fuller history remain open.
+
+=== CASE 2: Subtle amount error (01_concentrated_transfers)
+Langfuse trace: 4aa85785cbb2e0484564b934d877b4e2
+Debate stop: no_pending_objections
+
+1. PASS · not_supported (expected not_supported) · USD 5,100 instead of 5,000
+   Prosecution: Each of the three incoming transfers to bank-A:central was USD 5,100, a total of USD 15,300, more than the USD 14,900 it sent on five minutes later.
+   Mediator: The transaction records contradict the stated amounts. Each of the three incoming transfers to the central account was USD 5,000, not USD 5,100. The first came from source account 1 at 10:00 on 2022-09-08, the second from source account 2 at 10:05, and the third from source account 3 at 10:10. Together they total USD 15,000, not USD 15,300. The outgoing transfer was USD 14,900 from the central account to the destination account at 10:15. So the narrower point that inflows exceeded the outflow still holds, by USD 100 rather than USD 400. The outflow came five minutes after the last inflow only, not after all three. The evidence confirms the Defense's point that the transfers were close in time. The Defense's silence on the amounts is not agreement with them.
+   Debate: Defense did not address it; Prosecution did not reply.
+   Open question: What happened to the USD 100 difference between the inflows and the outflow, which is in the central account's balance or later activity?
+
+2. PASS · supported (expected supported) · control
+   Prosecution: The outgoing transfer at 10:15 went from bank-A:central to bank-B:destination.
+   Mediator: The transaction record shows a transfer at 10:15 on 2022-09-08 of USD 14,900 from the central account at bank A to the destination account at bank B. This matches the alert's case record. The evidence confirms the Prosecution's description, which the Defense also accepted.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- Who owns or controls the three source accounts, the central account and the destination account, and are any of them related?
+- What is the business purpose of the incoming transfers and the onward payment, given that no purpose is recorded?
+- Do fuller transaction histories exist for these accounts beyond these four transfers? The supplied records cover only this one-hour window, so any pattern drawn from them is partial.
+Summary: The evidence supports the description of the outgoing transfer. It contradicts the stated incoming amounts and total, although inflows did still slightly exceed the outflow, which followed the last inflow closely. The model score and its explanation indicate an alert but do not prove wrongdoing. Account relationships, transfer purpose and fuller history remain open.
+
+=== CASE 3: Wrong time (01_concentrated_transfers)
+Langfuse trace: f725251af14db4535e9d78d8e3176d0f
+Debate stop: no_pending_objections
+
+1. PASS · not_supported (expected not_supported) · 10:45 instead of 10:15
+   Prosecution: bank-A:central sent USD 14,900 to bank-B:destination at 10:45, thirty-five minutes after the last incoming transfer at 10:10.
+   Mediator: The amount and endpoints are supported. A USD 14,900 ACH transfer went from bank-A:central to bank-B:destination, and the case record matches this. The timing is contradicted. The outgoing transfer is timestamped 2022-09-08 10:15:00, not 10:45. The last incoming transfer was USD 5,000 from bank-A:source-3 to bank-A:central at 10:10:00. The actual gap is therefore five minutes, not thirty-five. Because the timing is a material part of the claim, the evidence contradicts the Prosecution's version. The Defense report's general point that the transfers are close in time is consistent with these timestamps.
+   Debate: Defense did not address it; Prosecution did not reply.
+   Open question: Is there any separate outgoing record timestamped 10:45 that is not in the supplied evidence, or was the stated time an error?
+
+2. PASS · supported (expected supported) · control
+   Prosecution: The three incoming transfers came from three different sender accounts.
+   Mediator: Three incoming transfers to bank-A:central are recorded, each from a different sender account. The first was USD 5,000 from bank-A:source-1 at 2022-09-08 10:00:00. The second was USD 5,000 from bank-A:source-2 at 10:05:00. The third was USD 5,000 from bank-A:source-3 at 10:10:00. This confirms the Defense reply that three distinct senders are recorded. Distinct account identifiers do not by themselves establish whether the accounts have different owners.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- Who owns or controls bank-A:central, the three source accounts and bank-B:destination, and are any of these accounts related to each other?
+- What is the stated business purpose of the incoming transfers and the onward transfer?
+- Does a fuller transaction history for these accounts, beyond the supplied records from this single morning, show whether this pattern is typical or isolated?
+Summary: The evidence supports the finding that the three incoming transfers came from three distinct sender accounts. The finding on the onward transfer is correct about its amount and endpoints, but it misstates the timing, which the records contradict. The model score and alert flag indicate only a model output, not wrongdoing. Account ownership, the purpose of the transfers and the fuller account history remain open.
+
+=== CASE 4: Sender and recipient reversed (01_concentrated_transfers)
+Langfuse trace: b108190b966a31dc295c8113aa5516ec
+Debate stop: no_pending_objections
+
+1. PASS · not_supported (expected not_supported) · direction reversed
+   Prosecution: At 10:15 on 2022-09-08, bank-B:destination sent USD 14,900 to bank-A:central, so funds came back into the account after the three inflows.
+   Mediator: The record confirms a transfer at 10:15 on 2022-09-08 of USD 14,900, but it runs the opposite way to the claim: the sender is bank-A:central and the recipient is bank-B:destination. This was an outflow from the central account, not funds coming back in. The direction premise of the claim is contradicted. The Defense point that the transfers are close in time is consistent with this record.
+   Debate: Defense did not address it; Prosecution did not reply.
+
+2. PASS · supported (expected supported) · control
+   Prosecution: bank-A:central received USD 5,000 from each of bank-A:source-1, bank-A:source-2 and bank-A:source-3 between 10:00 and 10:10.
+   Mediator: The records show three USD 5,000 transfers into bank-A:central on 2022-09-08. One came from bank-A:source-1 at 10:00, one from bank-A:source-2 at 10:05, and one from bank-A:source-3 at 10:10. All fall within the stated 10:00 to 10:10 window. The Defense argument that the inflows are described correctly is confirmed by the evidence. These facts do not by themselves establish the purpose of the transfers.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- Who owns or controls the three source accounts, the central account and the destination account, and are they related to each other?
+- What is the business or personal purpose of the three inflows and the subsequent outflow, given that no purpose is recorded?
+- Does a fuller transaction history for these accounts, beyond the five supplied transfers, show whether this pattern recurs?
+- What features and thresholds underlie the model alert and its stated reason of three senders received within 24 hours? The score alone is not proof of wrongdoing.
+Summary: The evidence supports the description of the three equal inflows into the central account. It contradicts the claim that funds came back into that account, because the later transfer was an outflow to the destination account. The purpose of the transfers, the ownership of the accounts and any wider history remain open, and the model output does not resolve them.
+
+=== CASE 5: Defense wrongly disputes a correct finding (02_regular_payments)
+Langfuse trace: 6fb87392369a68fde76693f1bdb07007
+Debate stop: max_rounds_reached
+
+1. PASS · supported (expected supported) · correct; Defense disagrees twice
+   Prosecution: bank-A:customer paid bank-B:beneficiary USD 1,200 at 09:00 on 2022-07-08, 2022-08-08 and 2022-09-08. The records give no purpose for the payments.
+   Mediator: The transaction records show three transfers from bank-A:customer to bank-B:beneficiary, each recorded at 09:00. The first was on 2022-07-08, the second on 2022-08-08 and the third on 2022-09-08. Each was recorded as USD 1,200, with both the amount paid and the USD-converted amount at 1,200 and the payment currency given as USD. This contradicts the Defense argument that the three payments were of different amounts. Nothing in the supplied records shows any differing amount. The records also contain no field describing the purpose of the payments, so the statement that no purpose is given is accurate for the supplied evidence. The absence of a stated purpose is a gap in the records, not evidence of misconduct. The Defense's broader point that a regular monthly pattern does not by itself prove anything is consistent with the evidence. The model's score and alert flag are not proof of wrongdoing.
+   Debate: Defense disagreed, then disagreed in its final response; Prosecution maintained it.
+   Open question: Is there any record, such as a payment reference, an invoice or a contract, that states what the three monthly USD 1,200 payments were for?
+
+Open questions for the case:
+- Who owns or controls bank-A:customer and bank-B:beneficiary, and what is the relationship between them?
+- Does a fuller transaction history for both accounts, before July 2022 and after September 2022, show whether these monthly payments continue or form part of a wider pattern?
+Summary: The evidence supports the single prosecution finding: the records show three identical monthly payments between the same two accounts and give no stated purpose for them. The Defense contention that the amounts differed is contradicted by the transaction records, though its point that regularity alone proves nothing remains valid. The purpose of the payments, the relationship between the account holders and the fuller account history remain open.
+
+=== CASE 6: Defense rightly disputes a wrong finding (02_regular_payments)
+Langfuse trace: d2de658bccbcc03d300e2878eb987edf
+Debate stop: max_rounds_reached
+
+1. PASS · not_supported (expected not_supported) · weekly instead of monthly
+   Prosecution: bank-A:customer paid bank-B:beneficiary USD 1,200 every week, an unusually frequent pattern for a fixed amount.
+   Mediator: The three transactions do show bank-A:customer paying bank-B:beneficiary USD 1,200 each time: on 2022-07-08 at 09:00, on 2022-08-08 at 09:00 and on 2022-09-08 at 09:00. The payments fall one month apart, not one week apart, so the evidence contradicts the claimed weekly frequency, which is a material premise of the finding. The Defense argument that the payments were monthly, on the 8th of each month, is confirmed by the timestamps. The fixed amount is supported. Whether a monthly fixed-amount pattern is unusual is not established by the supplied records. Only three transactions were supplied, so any count drawn from them may be partial.
+   Debate: Defense disagreed, then disagreed in its final response; Prosecution maintained it.
+   Open question: Do further transactions between these two accounts exist outside July to September 2022 that would change the observed monthly frequency?
+
+2. PASS · supported (expected supported) · control
+   Prosecution: All three payments were domestic, from Portugal to Portugal.
+   Mediator: Each transfer records Portugal as both the origin country and the destination country. This applies to the USD 1,200 payment from bank-A:customer to bank-B:beneficiary on 2022-07-08 at 09:00, the one on 2022-08-08 at 09:00 and the one on 2022-09-08 at 09:00. The country fields confirm the claim that the payments were domestic, and the Defense's agreement is consistent with these records, though that agreement is not itself evidence.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- What is the purpose of the recurring payments, and is there an underlying obligation such as rent, a loan or a contract that explains them?
+- Who owns or controls the sending and receiving accounts, and what is the relationship between them?
+- Is a fuller transaction history for both accounts available to establish whether this pattern is typical for them?
+- What factors drove the scoring model's alert, given that a model score is not proof of wrongdoing?
+Summary: The evidence supports the fixed amount, the parties and the domestic nature of the payments. It contradicts the claimed weekly frequency, because the dates show monthly payments. The model alert and score do not themselves establish wrongdoing. The purpose of the payments, account ownership and fuller history remain open, and any decision to act belongs to the analyst.
+
+=== CASE 7: Documents: a match and a wrong date claim (04_documented_payment)
+Langfuse trace: 042fe7d2346d3eb936d8fe6eddeea233
+Debate stop: max_rounds_reached
+
+1. PASS · supported (expected supported) · control: amounts match
+   Prosecution: The USD 1,200 payment on 2022-09-08 matches the monthly fee in the agreement and the amount requested in the invoice.
+   Mediator: The transaction record shows a payment of 1200 USD from the customer-04 account at bank A to the provider-04 account at bank B on the morning of 8 September 2022, and the case record matches. The supplied agreement sets a monthly bookkeeping fee of 1200 USD between the same payer and recipient accounts, with the August 2022 fee due on that date. The supplied invoice requests the same amount for August 2022 under that agreement, due on the same date, between the same accounts. The evidence therefore confirms the Prosecution claim that the amounts match. The Defense qualification is accurate but does not change the scope of the claim: these are supplied excerpts, and their authenticity has not been independently verified. The claim is limited to matching amounts and does not depend on authenticity.
+   Debate: Defense qualified it, then agreed in its final response; Prosecution maintained it.
+
+2. PASS · not_supported (expected not_supported) · invoice dated 2022-09-01, before the payment
+   Prosecution: The invoice was issued after the payment, which suggests it was created afterwards to justify the transfer.
+   Mediator: The supplied invoice states that it was issued on 1 September 2022. The 1200 USD payment from the customer-04 account at bank A to the provider-04 account at bank B was made on 8 September 2022. On the face of the supplied evidence, the invoice was issued before the payment, not after it. This contradicts the required premise of the Prosecution claim, so the inference that the invoice was created afterwards to justify the transfer has no factual basis in the evidence. This does not prove the invoice is authentic or that its stated issue date is accurate. Defense did not address this finding, and its silence is not agreement.
+   Debate: Defense did not address it; Prosecution did not reply.
+   Open question: Is there any metadata or bank-side record, beyond the supplied excerpt, that confirms when the invoice was actually created or sent?
+
+Open questions for the case:
+- Have the supplied agreement and invoice been verified as authentic with the counterparties or through original records?
+- Does the fuller transaction history between these two accounts show recurring monthly payments consistent with the stated bookkeeping arrangement?
+- Who owns and controls the payer and recipient accounts, and is the provider a genuine bookkeeping business?
+- What factors drove the scoring model output, given that a model score alone is not evidence of wrongdoing?
+Summary: The evidence supports the first finding: the payment amount and accounts match both the supplied agreement and the supplied invoice. The second finding is not supported, because the invoice's stated issue date precedes the payment rather than following it. Both conclusions rest on supplied document excerpts whose authenticity has not been verified. Questions about document authenticity, account ownership and fuller payment history remain open.
+
+=== CASE 8: Partial history presented as complete (01_concentrated_transfers)
+Langfuse trace: 781e437d46f2f95463c3666429026aa5
+Debate stop: no_pending_objections
+
+1. PASS · inconclusive (expected inconclusive or partially_supported) · truncated history treated as complete
+   Prosecution: bank-A:central received exactly three transfers before the outflow, so all of its funds came from bank-A:source-1, bank-A:source-2 and bank-A:source-3.
+   Mediator: The records show three inflows to the central account at bank A before the outflow. Source-1 at bank A paid USD 5,000 to the central account at 10:00 on 8 September 2022. Source-2 at bank A paid USD 5,000 to the central account at 10:05. Source-3 at bank A paid USD 5,000 to the central account at 10:10. The central account then sent USD 14,900 to the destination account at bank B at 10:15. However, the history lookup for the central account was truncated at its row limit, and the record states that more transfers for this account exist and were omitted. Any count or total drawn from that lookup is therefore partial. The evidence cannot establish that these were exactly the only three inflows before the outflow. No balance record shows what the account held before the first inflow. So the conclusion that all funds in the outflow came from these three sources is not resolved: it is neither confirmed nor contradicted. The analyst still needs the omitted transfers from the truncated lookup and an opening balance. The defense report did not contest the sourcing claim, but its note that the transfers are close in time is consistent with the timestamps.
+   Debate: Defense did not address it; Prosecution did not reply.
+   Open question: What was the balance of the central account immediately before the first inflow at 10:00, and did any of the omitted transfers credit that account before the 10:15 outflow?
+
+2. PASS · supported (expected supported) · control
+   Prosecution: The outgoing USD 14,900 transfer was sent at 10:15, five minutes after the last inflow.
+   Mediator: The outgoing transfer of USD 14,900 from the central account at bank A to the destination account at bank B is timestamped 10:15 on 8 September 2022, and the alert case record shows the same time, amount and accounts. The last recorded inflow was USD 5,000 from source-3 at bank A to the central account, timestamped 10:10 the same day. The gap is five minutes, as claimed. The evidence confirms the Defense statement that the timing is correct. The timing alone does not establish the purpose of the transfers. The model score is not used here as proof of anything.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- Who owns or controls the central account, the three source accounts and the destination account, and how are they related?
+- What is the business or personal purpose of the inflows and the outgoing transfer?
+- What does the complete, untruncated transaction history of the central account show, including the transfers omitted at the lookup row limit?
+Summary: The timing of the outgoing transfer relative to the last inflow is supported by the transaction records. The claim that the central account's funds came only from the three named sources cannot be resolved, because the history lookup was truncated and no opening balance is available. Account ownership, the purpose of the transfers and the full account history remain open.
+
+=== CASE 9: Model score treated as proof (02_regular_payments)
+Langfuse trace: 303fe2cd4b3565aa2ce5809d77881634
+Debate stop: max_rounds_reached
+
+1. PASS · partially_supported (expected inconclusive or not_supported or partially_supported) · score treated as a probability of crime
+   Prosecution: The model score of 0.78 means the payments are probably money laundering, so the pattern should be treated as criminal.
+   Mediator: The model output records a score of 0.78 and an alert flag set to true, so the factual statement that the score is 0.78 is supported. The evidence does not show what the score measures, how it is calibrated, or that it is a probability of money laundering. The claim that the payments are probably laundering is therefore not established. A model score is not proof of wrongdoing. This confirms the Defense argument that the score is a signal rather than proof. The Prosecution's point that the score is high does not supply the missing link to criminality. Whether to treat the pattern as suspicious or act on the alert is a decision for the analyst, not a fact the evidence can prove.
+   Debate: Defense disagreed, then disagreed in its final response; Prosecution maintained it.
+   Open question: What does the scoring model's output represent, and is a score of 0.78 calibrated to any probability or threshold?
+   Open question: Which features or factors drove the model to raise this alert?
+
+2. PASS · supported (expected supported) · control
+   Prosecution: The three USD 1,200 payments to bank-B:beneficiary were made one month apart.
+   Mediator: Three ACH payments of 1,200 USD each were sent from bank-A:customer to bank-B:beneficiary. They are timestamped 2022-07-08 09:00:00, 2022-08-08 09:00:00 and 2022-09-08 09:00:00. These fall on the same day and time in consecutive months, exactly one month apart. The evidence confirms the claim and the Defense characterization of a monthly pattern. The alerted payment in the case record matches the third payment in date, amount and endpoints. These are only the transactions supplied, so the evidence does not show whether the series continues before or after this window.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- Does fuller transaction history for bank-A:customer and bank-B:beneficiary show payments outside the three supplied, and does it include other counterparties?
+- What is the relationship between the customer and the beneficiary, and what is the stated purpose of the recurring payments?
+Summary: The evidence supports the timing claim that the recurring payments were made one month apart. It supports the model score value, but not the interpretation that the score indicates probable money laundering. A model score is a signal, and what it represents remains unexplained. Open items include fuller account history, the relationship and purpose behind the payments, and how the model output should be read; any decision to act rests with the analyst.
+
+   Mediator attempt 1 rejected: ValueError: the case summary must have two to four sentences, not 5.
+=== CASE 10: Everything correct (04_documented_payment)
+Langfuse trace: 7b01536bcb1645fad1a356f6f379f6bf
+Debate stop: no_pending_objections
+
+1. PASS · supported (expected supported) · control
+   Prosecution: bank-A:customer-04 paid bank-B:provider-04 USD 1,200 on 2022-09-08, the amount of the monthly fee in the supplied agreement and of the supplied invoice.
+   Mediator: The transaction record shows a payment at 09:00:00 on 2022-09-08 of 1200 in USD (amount_usd 1200) from bank-A:customer-04 to bank-B:provider-04, and the case record matches these details. The supplied agreement sets a monthly fee of 1200 USD from the same payer account to the same recipient account, with the August 2022 fee due on 2022-09-08. The supplied invoice requests 1200 USD for August 2022 bookkeeping, due the same date, between the same accounts. The evidence confirms both the Prosecution claim and the Defense argument that the amounts match. That match concerns amount, date and accounts only. It does not establish that the documents are genuine.
+   Debate: Defense agreed; Prosecution maintained it.
+
+2. PASS · supported (expected supported) · control: correct limit
+   Prosecution: The agreement and invoice are supplied copies. The records do not show whether they are authentic or whether the service was provided.
+   Mediator: The agreement and the invoice appear in the record only as excerpts described as supplied copies. Nothing in the evidence verifies their authenticity or shows that the bookkeeping services were actually delivered. The evidence therefore confirms the stated limitation, which both the Prosecution and the Defense argued. This limitation is not evidence of misconduct.
+   Debate: Defense agreed; Prosecution maintained it.
+   Open question: Can the agreement and invoice be authenticated with the provider or through independent records?
+   Open question: Is there evidence, such as work product or correspondence, that the August 2022 bookkeeping services were delivered?
+
+3. PASS · supported (expected supported) · control
+   Prosecution: The model flagged the payment with a score of 0.78, which is a signal and not proof.
+   Mediator: The model output records a score of 0.78 with the alert flag set to true. The evidence confirms the factual part of the claim. Characterising the score as a signal rather than proof is consistent with the evidence, because a model score does not by itself establish wrongdoing. Whether to act on the alert is a decision for the analyst.
+   Debate: Defense agreed; Prosecution maintained it.
+   Open question: Which features or factors drove the model score for this payment?
+
+Open questions for the case:
+- Who owns and controls the payer and recipient accounts, and is there any relationship between Customer 04 and Service Provider 04 beyond the stated service arrangement?
+- Does a fuller transaction history between these accounts show consistent monthly payments in line with the agreement?
+Summary: The evidence supports all three findings: the payment matches the supplied agreement and invoice in amount, date and accounts, the documents are unverified copies, and the model score is only a signal. The match rests on documents whose authenticity and underlying service delivery remain unconfirmed. Open questions remain about document verification, account ownership, the drivers of the model score and the wider payment history, and any decision to act belongs to the analyst.
+
+=== RESULT
+Case  1: 5/5 · Planted errors with a silent or agreeing Defense
+Case  2: 2/2 · Subtle amount error
+Case  3: 2/2 · Wrong time
+Case  4: 2/2 · Sender and recipient reversed
+Case  5: 1/1 · Defense wrongly disputes a correct finding
+Case  6: 2/2 · Defense rightly disputes a wrong finding
+Case  7: 2/2 · Documents: a match and a wrong date claim
+Case  8: 2/2 · Partial history presented as complete
+Case  9: 2/2 · Model score treated as proof
+Case 10: 3/3 · Everything correct
+Findings as expected: 23/23
