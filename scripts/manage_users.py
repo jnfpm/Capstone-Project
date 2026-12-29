@@ -6,8 +6,8 @@ from getpass import getpass
 from pymongo import MongoClient
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
-from agents import config
-from aml.app.credentials import password_hash
+from clear import config
+from app.credentials import password_hash
 
 
 def ensure_indexes(users):

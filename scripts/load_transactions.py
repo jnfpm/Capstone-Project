@@ -1,8 +1,8 @@
 """Load the model's transaction subsample into MongoDB Atlas, once, from a computer that has it.
-The app on Streamlit Community Cloud then reads the transactions from Atlas, as agents/store.py's
+The app on Streamlit Community Cloud then reads the transactions from Atlas, as clear/store.py's
 MongoStore. Each transaction is stored once, whatever split it is in, with only the fields in
 store.MONGO_FIELDS: no label or sampling column is even read. Needs MONGODB_URI, and the files
-aml/data/processed/sample/group/*.parquet and preprocessed/*_meta.parquet. From the project folder:
+modelling/data/processed/sample/group/*.parquet and preprocessed/*_meta.parquet. From the project folder:
     uv run python scripts/load_transactions.py --dry-run    # builds every document, sends nothing
     uv run python scripts/load_transactions.py              # loads, only into an empty collection
     uv run python scripts/load_transactions.py --replace    # drops the transactions and reloads
@@ -18,7 +18,7 @@ from pymongo import MongoClient
 from pymongo.collection import Collection
 from pymongo.errors import AutoReconnect, BulkWriteError
 
-from agents import config, store
+from clear import config, store
 
 BATCH = 10_000  # documents per insert_many
 PAUSE = 0.5  # seconds between batches: the free tier allows 100 operations a second
@@ -107,7 +107,7 @@ def main() -> None:
 
     missing = [path for path in [*store.SAMPLE_FILES, *META_FILES] if not path.is_file()]
     if missing:
-        raise SystemExit(f"Missing {missing[0]}: run the AML pipeline (aml/README.md) first.")
+        raise SystemExit(f"Missing {missing[0]}: run the AML pipeline (README.md) first.")
     rates = store.fx_rates()
     if not rates:
         raise SystemExit(f"Missing the FX table {store.FX_PATH}: run the preprocessing first.")

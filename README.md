@@ -3,19 +3,43 @@
 CLEAR is a decision-support platform for AML (Anti-Money Laundering) compliance analysts.
 A transaction-scoring machine learning model filters daily alerts, and a collaborative multi-agent LLM layer reviews flagged transactions, debates opposing perspectives (prosecution vs. defense), and validates evidence citations.
 
+## Project structure
+
+| Directory | Purpose |
+| --- | --- |
+| [app](app/) | Streamlit entry point, pages, assets and interface tests |
+| [clear](clear/README.md) | Review service, orchestration, data access, configuration and tests |
+| [clear/agents](clear/agents/) | Assistant, Prosecution, Defense and Mediator |
+| [clear/tools](clear/tools/) | Tools for the Assistant and investigators |
+| [clear/evaluation](clear/evaluation/) | Agent evaluations and regulatory retrieval benchmark |
+| [modelling](modelling/) | EDA, preprocessing, training, saved models, runtime data and reports |
+| [scripts](scripts/) | Transaction loading, user management, runtime data exports and individual reviews |
+| [docs](docs/ARCHITECTURE.md) | Architecture, tools, tracing and project documents |
+
+### Offline checks from the repository root
+
+Install the project first using the [quickstart](#quickstart).
+
+- List saved test alerts with `uv run python scripts/run_agent_review.py --list-alerts`.
+- Check the chat evaluation cases offline with `uv run python -m clear.evaluation.run_chat_evaluation`.
+- Run the local retrieval benchmark with `uv run python -m clear.evaluation.evaluate_regulation_retrieval`.
+
+Use the [project proposal](docs/proposals/CapstoneProjectProposal.pdf) and
+[handbook](docs/proposals/Capstone_Handbook.pdf) for the original project scope.
+
 ## How it works
 
-1. `alerts_model` processes IBM AML transaction data and scores daily alerts with a trained LightGBM model.
-2. `agents.service.review_alert(row_id, store=...)` retrieves the alert, computes feature contributions, reads the alert's transaction history from the store (see [Where the data lives](#where-the-data-lives)), and builds a sanitized `CaseContext`.
-3. `agents.orchestrator.review_case` runs the prosecution and defense reviewers on the evidence.
-4. `agents.contracts.validate_report` verifies that every finding cites exact, valid evidence IDs.
+1. `modelling/pipeline/03_MODELLING.py` processes IBM AML transaction data and scores daily alerts with a trained LightGBM model.
+2. `clear.service.review_alert(row_id, store=...)` retrieves the alert, computes feature contributions, reads the alert's transaction history from the store (see [Where the data lives](#where-the-data-lives)), and builds a sanitized `CaseContext`.
+3. `clear.orchestrator.review_case` runs the prosecution and defense reviewers on the evidence.
+4. `clear.contracts.validate_report` verifies that every finding cites exact, valid evidence IDs.
 5. Structured reports are delivered to the analyst interface.
 
 ## Quickstart
 
 ```powershell
 # 1. Install dependencies with uv
-uv sync
+uv sync --locked
 
 # 2. Configure environment
 # Copy .env.example to .env and insert your API key
@@ -31,7 +55,7 @@ small example data, and skip MongoDB integration tests by default.
 ## Run the app
 
 ```bash
-uv run streamlit run aml/app/main.py
+uv run streamlit run app/main.py
 ```
 
 ### Analyst sign-in
@@ -85,8 +109,8 @@ The **Dashboards** menu has two pages. Each chart has a "Show the data" table un
   spread. These are the test sample's own counts, not weighted up to a bank's volume, and no
   ground-truth column is read: a flag is a reason to review, not proof.
 
-The counting is in `aml/app/dashboard_data.py` (tested in `aml/app/tests/`), the charts in
-`aml/app/dashboard_charts.py`. Decision colours follow the review statuses (Escalated red,
+The counting is in `app/dashboard_data.py` (tested in `app/tests/`), the charts in
+`app/dashboard_charts.py`. Decision colours follow the review statuses (Escalated red,
 In review violet, Closed green), stacked with violet between red and green so that
 red-green colour-blind readers can tell them apart.
 
@@ -94,14 +118,14 @@ red-green colour-blind readers can tell them apart.
 
 | What | Where | In git |
 |---|---|---|
-| Transactions (the model's subsample, 750,045 transfers, 1â€“10 Sep 2022) | MongoDB Atlas, `clear.transactions`; or the local files `aml/data/processed/sample/group/*.parquet` | No |
+| Transactions (the model's subsample, 750,045 transfers, 1â€“10 Sep 2022) | MongoDB Atlas, `clear.transactions`; or the local files `modelling/data/processed/sample/group/*.parquet` | No |
 | Analyst accounts and password hashes | MongoDB Atlas, `clear.users` | No |
 | Analyst decisions | MongoDB Atlas, `clear.analyst_decisions`, or SQLite for offline tests | No |
 | Completed agent reviews | MongoDB Atlas, `clear.reviews`; or the same local SQLite file | No |
-| What the model needs to score an alert's day, and the list of alerts | `aml/serving/` (meta, features and `alerts.parquet`, without labels) and `aml/models/txn_scorer.joblib` | Yes |
-| Regulation corpus | `agents/legislations/` | Yes |
+| What the model needs to score an alert's day, and the list of alerts | `modelling/runtime_data/` (meta, features and `alerts.parquet`, without labels) and `modelling/models/txn_scorer.joblib` | Yes |
+| Regulation corpus | `clear/legislations/` | Yes |
 
-`agents/store.py` is the only code that reads or writes transactions, decisions and reviews.
+`clear/store.py` is the only code that reads or writes transactions, decisions and reviews.
 `make_store()` returns a `MongoStore` when `MONGODB_URI` is set and a `ParquetStore` (local
 Parquet files read with DuckDB, plus SQLite) when it is not. Both implement the same interface
 and return the same column names, so the agents and tools never know which one ran. The app
@@ -131,8 +155,7 @@ requires MongoDB even when local transaction files are available.
    database logs alone cannot distinguish their actions.
 2. Set `MONGODB_URI` in the root `.env` using the connection string from **Connect > Drivers**.
    Atlas enforces access through roles. A database name in the URL only selects a default.
-3. Load the transactions once, from a computer that has `aml/data/processed/` (built by the
-   notebooks):
+3. Load the transactions once from a computer with the [preprocessed data](#rebuild-local-data).
 
    ```bash
    uv run python scripts/load_transactions.py --dry-run   # builds the documents, sends nothing
@@ -145,18 +168,37 @@ requires MongoDB even when local transaction files are available.
    the analyst decisions.
 4. Optional integration tests drop collections in `clear_test`. In a separate shell,
    point `MONGODB_URI` at a disposable test instance with access to `clear_test`,
-   set `$env:RUN_MONGO_TESTS = "1"` and run `uv run pytest agents/tests/test_store_mongo.py -v`.
+   set `$env:RUN_MONGO_TESTS = "1"` and run `uv run pytest clear/tests/test_store_mongo.py -v`.
    Never run these tests with the shared project credential.
 
 After the preprocessing or the model changes, run
-`uv run python scripts/export_serving_files.py` to refresh `aml/serving/`, then commit it.
+`uv run python scripts/export_runtime_data.py` to refresh `modelling/runtime_data/`, then commit it.
+
+### Rebuild local data
+
+Keep the IBM HI-Small transactions, accounts and patterns files in `modelling/data/raw/`.
+If you already have an ignored local `data` folder under the previous modelling directory,
+move it to `modelling/data/` before running the pipeline. Leave the root `data/` folder in place.
+Review the [EDA](modelling/pipeline/01_EDA.ipynb) for the sampling and feature definitions.
+
+```powershell
+uv run --locked python modelling/src/join_sql.py
+uv run --locked python modelling/src/verify_join.py
+uv run --locked --with matplotlib==3.11.2 python modelling/pipeline/02_PREPROCESSING.py
+```
+
+Retraining is optional. Running `uv run --locked --with matplotlib==3.11.2 python modelling/pipeline/03_MODELLING.py`
+replaces saved models, predictions and reports. Refresh runtime data after retraining.
 
 ## Deploy it
+
+For an existing deployment, check the configured entry point when moving to this layout.
+The Streamlit entry point is now `app/main.py`.
 
 Streamlit Community Cloud runs the app from this GitHub repository, free.
 
 1. At <https://share.streamlit.io>, sign in with GitHub and click **Create app**: this
-   repository, its branch, and the main file `aml/app/main.py`.
+   repository, its branch, and the main file `app/main.py`.
 2. In **Advanced settings**, choose Python 3.12 (as in `.python-version`) and paste the secrets
    into **Secrets** as TOML:
 
@@ -178,12 +220,12 @@ Streamlit Community Cloud runs the app from this GitHub repository, free.
 
 What to know:
 
-- The server's disk is reset on every deploy and reboot, and `aml/data/` is not in git. That is
+- The server's disk is reset on every deploy and reboot, and `modelling/data/` is not in git. That is
   why transactions, decisions and reviews live in Atlas: without `MONGODB_URI`, sign-in is unavailable.
 - An app nobody opens for twelve hours goes to sleep. Open it before a demonstration.
 - `packages.txt` lists the system packages Community Cloud installs before the app starts:
   `libgomp1`, the OpenMP library LightGBM needs on Linux.
-- `aml/app/main.py` puts the repository root on the import path, so `agents` is found
+- `app/main.py` puts the repository root on the import path, so `clear` is found
   whether or not Community Cloud installs the project itself.
 
 ## Credits
@@ -192,5 +234,5 @@ The storage layer follows the course's reference project
 [mb-cardoso/expense-agent](https://github.com/mb-cardoso/expense-agent): a `Store` protocol
 with a local and a MongoDB implementation chosen by `make_store()`, `config.py` as the only
 module that reads the environment, one store per browser tab, and a MongoDB test that runs in
-its own database on explicit opt-in. The code in `agents/store.py` and
+its own database on explicit opt-in. The code in `clear/store.py` and
 `scripts/` was written for CLEAR.

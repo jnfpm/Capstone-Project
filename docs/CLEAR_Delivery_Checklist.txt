@@ -1,0 +1,56 @@
+CLEAR: WHAT'S LEFT BEFORE DELIVERY
+Deadline: Sunday 3 January, 23:59
+Only what is on main and on Moodle counts.
+
+[x] App deployed (done)
+
+
+1. ASSISTANT BRANCH                        Owner: Maiara
+--------------------------------------------------------
+[ ] Commit the last fixes (regulation search) and run all the tests
+[ ] Re-run the 18 chat evaluation cases, score them and compare with
+    the baseline. The API usage limit blocks this until 1 January,
+    00:00 UTC, unless it is raised.
+[ ] Open a PR, one of us reviews it, then merge
+
+
+2. REPO AND DOCS                           Owner: ____________
+--------------------------------------------------------
+[ ] README: add the public app link and how to run the chat evaluation
+[x] README and pyproject.toml: remove references to the retired model directory
+[ ] README credits: check that all reused code is listed
+[ ] ARCHITECTURE.md: add the newest assistant features, and explain why
+    auth.py connects to MongoDB directly
+[ ] .env.example: add CLEAR_FEEDBACK_EMAIL
+[ ] Move all environment variable reads into clear/config.py
+[ ] Maximum model calls per review: the app says 18, clear/README says
+    24. Make them agree.
+[ ] Clean up tmp/, clear/requirements.txt and the old
+    AGENT_PROJECT_STATUS files. Tell the group if you still need any
+    of these.
+
+
+3. CHECK THE DEPLOYED APP AFTER THE LAST MERGE
+                                           Owner: ____________
+--------------------------------------------------------
+[ ] It runs the latest main
+[ ] Full flow works: sign in, open an alert, run a review, chat, save a
+    decision, replace it
+[ ] Errors show a clear message and don't crash the app
+[ ] There is enough API budget for grading and the defence
+[ ] Each request creates a trace in Langfuse, and traces are kept
+    30 days, as the app says
+[ ] Users are told it is AI wherever AI text appears, and the privacy
+    notice is correct
+[ ] No keys or passwords in the git history
+
+
+4. SUBMISSION                              Owner: ____________
+--------------------------------------------------------
+[ ] mb-cardoso is a collaborator on GitHub
+[ ] Clone the repo into an empty folder and run it following only the
+    README
+[ ] Upload TeamName_FinalProject.zip (with our team name) to Moodle,
+    same code as main. Make it from git, not from your own folder,
+    because that includes .env.
+

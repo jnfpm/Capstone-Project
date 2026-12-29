@@ -2,7 +2,7 @@
 
 CLEAR records what happens in each chat request with
 [Langfuse Cloud EU](https://cloud.langfuse.com), through its Python SDK
-(`langfuse==5.3.0`). All Langfuse code is in `agents/tracing.py`; other modules
+(`langfuse==5.3.0`). All Langfuse code is in `clear/tracing.py`; other modules
 use its helpers.
 
 ## What a trace contains
@@ -42,18 +42,18 @@ Every observation records its timing. The `debate` observation also records
 - `error` — a turn failed. Check `failed_stage`. Earlier valid turns are
   preserved and automatic mediation is skipped.
 
-The [manual debate runner](../agents/evaluation/evaluation_criteria.md#run-a-debate)
+The [manual debate runner](../clear/evaluation/evaluation_criteria.md#run-a-debate)
 creates a separate `debate-evaluation-<case>` trace. The same `debate` tree
 sits directly under that trace, without chat or mediation. With `--from-run`,
 the saved reports appear in the trace output without new investigation calls.
 
 | Where | Source |
 |---|---|
-| Trace (`chat-turn`) | `run_chat_turn` in `agents/chat_agent.py` |
-| Chat model calls | `_run_anthropic_turn` / `_run_google_turn` in `agents/chat_agent.py` |
-| Tool calls | `execute_tool` in `agents/chat_agent.py` |
-| Debate steps | `run_debate` in `agents/orchestrator.py` |
-| Debate model calls | `_generate_text` in `agents/llm.py` |
+| Trace (`chat-turn`) | `run_chat_turn` in `clear/agents/chat_agent.py` |
+| Chat model calls | `_run_anthropic_turn` / `_run_google_turn` in `clear/agents/chat_agent.py` |
+| Tool calls | `execute_tool` in `clear/agents/chat_agent.py` |
+| Debate steps | `run_debate` in `clear/orchestrator.py` |
+| Debate model calls | `_generate_text` in `clear/llm.py` |
 
 ## How failures appear
 
@@ -106,7 +106,7 @@ LANGFUSE_BASE_URL=https://cloud.langfuse.com
 TRACE_CONTENT=true
 ```
 
-Tracing is turned on by `tracing.enable()` in the Streamlit app (`aml/app/main.py`).
+Tracing is turned on by `tracing.enable()` in the Streamlit app (`app/main.py`).
 It stays off when:
 - the Langfuse keys are missing, in which case the app still works without traces;
 - the code runs in offline tests or the offline check for case 05.
@@ -122,7 +122,7 @@ Without keys the runner prints a warning and keeps local results only.
 To check the connection without a model call, run this from the repository root:
 
 ```powershell
-uv run --locked --isolated --no-editable python -B agents/evaluation/run_evaluation.py --check-langfuse
+uv run --locked --isolated --no-editable python -B clear/evaluation/run_evaluation.py --check-langfuse
 ```
 
 Look for the printed `clear-check-...` name in the team's Langfuse traces.

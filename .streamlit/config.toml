@@ -1,4 +1,4 @@
-# CLEAR app theme. The full palette, including verdict colours, is in aml/app/styles.py.
+# CLEAR app theme. The full palette, including verdict colours, is in app/styles.py.
 # Warm cream pages, lilac sidebar, violet only for what matters (main buttons, links,
 # the selected alert); lilac tint as a quiet highlight; charcoal for text, never pure black.
 
