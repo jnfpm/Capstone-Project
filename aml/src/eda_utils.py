@@ -1,17 +1,14 @@
-"""Helpers for the HI-Small EDA.
+"""Shared HI-Small helpers for pipeline/01_EDA.ipynb and the join scripts.
 
-Scope: HI-Small only, full 5,078,345 rows. No subsampling anywhere in this module.
+Inputs
+    Raw transaction, account and scheme files from Kaggle or aml/data/raw/.
+    Analysis functions accept data frames, including filtered views.
 
-The functions here are kept out of the notebook so they can be unit-tested and
-reused by the preprocessing stage. Nothing in this module encodes, scales or
-splits — that belongs downstream.
+Outputs
+    Parsed tables, descriptive statistics and plots for exploratory analysis.
+    Sampling, splitting and feature fitting are handled downstream.
 
-Expected layout::
-
-    capstone/
-      data/raw/   HI-Small_Trans.csv, HI-Small_accounts.csv, HI-Small_Patterns.txt
-      notebook/   EDA_HI_Small.ipynb
-      src/        eda_utils.py   <- this file
+Import this module from the notebook or a script with aml/src/ on the Python path.
 """
 
 from __future__ import annotations
@@ -53,11 +50,14 @@ def get_data_dir(dataset="ealtman2019/ibm-transactions-for-anti-money-laundering
     """Fetch raw dataset directory from Kaggle via kagglehub, falling back to local files if offline."""
     try:
         import kagglehub
+
         return Path(kagglehub.dataset_download(dataset))
     except Exception:
         try:
             root = find_project_root()
-            if (root / "data" / "raw").is_dir() and (root / "data" / "raw" / "HI-Small_Trans.csv").is_file():
+            if (root / "data" / "raw").is_dir() and (
+                root / "data" / "raw" / "HI-Small_Trans.csv"
+            ).is_file():
                 return root / "data" / "raw"
             if (root / "data").is_dir() and (root / "data" / "HI-Small_Trans.csv").is_file():
                 return root / "data"
@@ -87,22 +87,37 @@ TRANS_DTYPES = {
 }
 
 PATTERN_COLUMNS = [
-    "Timestamp", "From Bank", "Account", "To Bank", "Account.1",
-    "Amount Received", "Receiving Currency", "Amount Paid",
-    "Payment Currency", "Payment Format", "Is Laundering",
+    "Timestamp",
+    "From Bank",
+    "Account",
+    "To Bank",
+    "Account.1",
+    "Amount Received",
+    "Receiving Currency",
+    "Amount Paid",
+    "Payment Currency",
+    "Payment Format",
+    "Is Laundering",
 ]
 
 # Join key between the patterns file and the transaction log.
 # Account/bank pair alone is NOT unique - the same pair transacts repeatedly -
 # so timestamp and amount are both required.
 PATTERN_JOIN_KEYS = [
-    "Timestamp", "From Bank", "Account", "To Bank", "Account.1", "Amount Paid",
+    "Timestamp",
+    "From Bank",
+    "Account",
+    "To Bank",
+    "Account.1",
+    "Amount Paid",
 ]
 
 _HEADER_RE = re.compile(r"^BEGIN LAUNDERING ATTEMPT\s*-\s*([A-Z\-]+)\s*:?\s*(.*)$")
 
 
-# ---------------------------------------------------------------- loading
+# ==============================================================================
+# Loading
+# ==============================================================================
 
 
 def load_transactions(path=DATA_DIR / "HI-Small_Trans.csv", sort=True):
@@ -192,28 +207,30 @@ def load_patterns(path=DATA_DIR / "HI-Small_Patterns.txt"):
     for col in ("Amount Received", "Amount Paid"):
         df[col] = pd.to_numeric(df[col])
     df["Is Laundering"] = df["Is Laundering"].astype(int)
-    for col in ("Account", "Account.1", "Receiving Currency",
-                "Payment Currency", "Payment Format"):
+    for col in ("Account", "Account.1", "Receiving Currency", "Payment Currency", "Payment Format"):
         df[col] = df[col].astype("string")
 
     return df, pd.DataFrame(attempts), malformed
 
 
-# ------------------------------------------------------- quality inspection
+# ==============================================================================
+# Quality inspection
+# ==============================================================================
 
 
 def inspect(df, name="Dataset"):
     """Column-level quality report. Returns a frame; prints nothing."""
-    return pd.DataFrame({
-        "Data Type": df.dtypes.astype(str),
-        "Missing": df.isna().sum(),
-        "Missing %": (df.isna().sum() / len(df) * 100).round(4),
-        "Unique": df.nunique(),
-        "Sample": [
-            df[c].dropna().iloc[0] if df[c].notna().any() else pd.NA
-            for c in df.columns
-        ],
-    })
+    return pd.DataFrame(
+        {
+            "Data Type": df.dtypes.astype(str),
+            "Missing": df.isna().sum(),
+            "Missing %": (df.isna().sum() / len(df) * 100).round(4),
+            "Unique": df.nunique(),
+            "Sample": [
+                df[c].dropna().iloc[0] if df[c].notna().any() else pd.NA for c in df.columns
+            ],
+        }
+    )
 
 
 def quality_summary(df, name):
@@ -230,10 +247,7 @@ def quality_summary(df, name):
 def compare_sources(data_dir=DATA_DIR, files=None):
     """Laundering density across the four source files.
 
-    Reads only the ``Is Laundering`` column, so this costs a fraction of a full
-    load. This table is the entire justification for choosing HI-Small; the
-    original notebook spent a 7.6 GB download and four univariate passes to
-    reach a conclusion this answers directly - and reached the wrong one.
+    Read only the laundering label to compare prevalence without loading all columns.
     """
     if files is None:
         files = {
@@ -246,20 +260,23 @@ def compare_sources(data_dir=DATA_DIR, files=None):
     for label, filename in files.items():
         path = Path(data_dir) / filename
         if not path.is_file():
-            records.append({"Source": label, "Rows": pd.NA,
-                            "Laundering": pd.NA, "Rate %": pd.NA})
+            records.append({"Source": label, "Rows": pd.NA, "Laundering": pd.NA, "Rate %": pd.NA})
             continue
         col = pd.read_csv(path, usecols=["Is Laundering"], dtype={"Is Laundering": "int8"})
-        records.append({
-            "Source": label,
-            "Rows": len(col),
-            "Laundering": int(col["Is Laundering"].sum()),
-            "Rate %": round(col["Is Laundering"].mean() * 100, 4),
-        })
+        records.append(
+            {
+                "Source": label,
+                "Rows": len(col),
+                "Laundering": int(col["Is Laundering"].sum()),
+                "Rate %": round(col["Is Laundering"].mean() * 100, 4),
+            }
+        )
     return pd.DataFrame(records).sort_values("Rate %", ascending=False, na_position="last")
 
 
-# ------------------------------------------------------------ account link
+# ==============================================================================
+# Account link
+# ==============================================================================
 
 
 def link_accounts(trans, accounts):
@@ -273,19 +290,31 @@ def link_accounts(trans, accounts):
 
     before = len(trans)
     out = trans.merge(
-        lookup.rename(columns={
-            "Bank ID": "From Bank", "Account Number": "Account",
-            "Bank Name": "Sender Bank Name", "Entity ID": "Sender Entity ID",
-            "Entity Name": "Sender Entity Name",
-        }),
-        on=["From Bank", "Account"], how="left", validate="many_to_one",
+        lookup.rename(
+            columns={
+                "Bank ID": "From Bank",
+                "Account Number": "Account",
+                "Bank Name": "Sender Bank Name",
+                "Entity ID": "Sender Entity ID",
+                "Entity Name": "Sender Entity Name",
+            }
+        ),
+        on=["From Bank", "Account"],
+        how="left",
+        validate="many_to_one",
     ).merge(
-        lookup.rename(columns={
-            "Bank ID": "To Bank", "Account Number": "Account.1",
-            "Bank Name": "Receiver Bank Name", "Entity ID": "Receiver Entity ID",
-            "Entity Name": "Receiver Entity Name",
-        }),
-        on=["To Bank", "Account.1"], how="left", validate="many_to_one",
+        lookup.rename(
+            columns={
+                "Bank ID": "To Bank",
+                "Account Number": "Account.1",
+                "Bank Name": "Receiver Bank Name",
+                "Entity ID": "Receiver Entity ID",
+                "Entity Name": "Receiver Entity Name",
+            }
+        ),
+        on=["To Bank", "Account.1"],
+        how="left",
+        validate="many_to_one",
     )
 
     if len(out) != before:
@@ -299,7 +328,9 @@ def link_accounts(trans, accounts):
     return out, stats
 
 
-# --------------------------------------------------------- pattern linking
+# ==============================================================================
+# Pattern linking
+# ==============================================================================
 
 
 def link_patterns(trans, patterns, keys=None):
@@ -329,20 +360,30 @@ def link_patterns(trans, patterns, keys=None):
     flagged = out["Is Laundering"].eq(1)
     in_patterns = out["In Patterns File"]
 
-    reconciliation = pd.DataFrame([
-        {"Category": "Flagged and in patterns file",
-         "Rows": int((flagged & in_patterns).sum()),
-         "Note": "Label corroborated by a named laundering attempt"},
-        {"Category": "Flagged, not in patterns file",
-         "Rows": int((flagged & ~in_patterns).sum()),
-         "Note": "Flagged with no corroborating attempt - investigate"},
-        {"Category": "In patterns file, not flagged",
-         "Rows": int((~flagged & in_patterns).sum()),
-         "Note": "Join error or label inconsistency - must be 0"},
-        {"Category": "Unflagged background",
-         "Rows": int((~flagged & ~in_patterns).sum()),
-         "Note": "Legitimate traffic"},
-    ])
+    reconciliation = pd.DataFrame(
+        [
+            {
+                "Category": "Flagged and in patterns file",
+                "Rows": int((flagged & in_patterns).sum()),
+                "Note": "Label corroborated by a named laundering attempt",
+            },
+            {
+                "Category": "Flagged, not in patterns file",
+                "Rows": int((flagged & ~in_patterns).sum()),
+                "Note": "Flagged with no corroborating attempt - investigate",
+            },
+            {
+                "Category": "In patterns file, not flagged",
+                "Rows": int((~flagged & in_patterns).sum()),
+                "Note": "Join error or label inconsistency - must be 0",
+            },
+            {
+                "Category": "Unflagged background",
+                "Rows": int((~flagged & ~in_patterns).sum()),
+                "Note": "Legitimate traffic",
+            },
+        ]
+    )
 
     coverage = {
         "Pattern rows in file": len(patterns),
@@ -356,49 +397,53 @@ def link_patterns(trans, patterns, keys=None):
 def attempt_profile(patterns):
     """Per-attempt shape: rows, time span, accounts, banks."""
     grp = patterns.groupby("Attempt ID")
-    profile = pd.DataFrame({
-        "Pattern Type": grp["Pattern Type"].first(),
-        "Header Meta": grp["Header Meta"].first(),
-        "Rows": grp.size(),
-        "Start": grp["Timestamp"].min(),
-        "End": grp["Timestamp"].max(),
-        "Total Amount": grp["Amount Paid"].sum(),
-        "Distinct Banks": grp.apply(
-            lambda g: len(set(g["From Bank"]) | set(g["To Bank"])), include_groups=False
-        ),
-        "Distinct Accounts": grp.apply(
-            lambda g: len(set(g["Account"]) | set(g["Account.1"])), include_groups=False
-        ),
-    })
+    profile = pd.DataFrame(
+        {
+            "Pattern Type": grp["Pattern Type"].first(),
+            "Header Meta": grp["Header Meta"].first(),
+            "Rows": grp.size(),
+            "Start": grp["Timestamp"].min(),
+            "End": grp["Timestamp"].max(),
+            "Total Amount": grp["Amount Paid"].sum(),
+            "Distinct Banks": grp.apply(
+                lambda g: len(set(g["From Bank"]) | set(g["To Bank"])), include_groups=False
+            ),
+            "Distinct Accounts": grp.apply(
+                lambda g: len(set(g["Account"]) | set(g["Account.1"])), include_groups=False
+            ),
+        }
+    )
     profile["Span (days)"] = (profile["End"] - profile["Start"]).dt.total_seconds() / 86400
     return profile.reset_index()
 
 
 def pattern_accounts(patterns):
     """Every account appearing in any laundering attempt, with its attempt count."""
-    stacked = pd.concat([
-        patterns[["Account", "Attempt ID"]].rename(columns={"Account": "Account ID"}),
-        patterns[["Account.1", "Attempt ID"]].rename(columns={"Account.1": "Account ID"}),
-    ]).drop_duplicates()
+    stacked = pd.concat(
+        [
+            patterns[["Account", "Attempt ID"]].rename(columns={"Account": "Account ID"}),
+            patterns[["Account.1", "Attempt ID"]].rename(columns={"Account.1": "Account ID"}),
+        ]
+    ).drop_duplicates()
     return (
         stacked.groupby("Account ID")["Attempt ID"]
-        .nunique().rename("Attempts").reset_index()
+        .nunique()
+        .rename("Attempts")
+        .reset_index()
         .sort_values("Attempts", ascending=False)
     )
 
 
-# --------------------------------------------------------- risk breakdowns
+# ==============================================================================
+# Risk breakdowns
+# ==============================================================================
 
 
 def risk_by(df, column, target="Is Laundering"):
     """Volume and laundering rate per category, sorted by rate."""
-    out = df.groupby(column, observed=True)[target].agg(
-        Transactions="size", Laundering="sum"
-    )
+    out = df.groupby(column, observed=True)[target].agg(Transactions="size", Laundering="sum")
     out["Rate %"] = (out["Laundering"] / out["Transactions"] * 100).round(4)
-    out["Share of Laundering %"] = (
-        out["Laundering"] / out["Laundering"].sum() * 100
-    ).round(2)
+    out["Share of Laundering %"] = (out["Laundering"] / out["Laundering"].sum() * 100).round(2)
     out["Share of Volume %"] = (out["Transactions"] / len(df) * 100).round(2)
     return out.sort_values("Rate %", ascending=False)
 
@@ -412,9 +457,7 @@ def bank_relationship(df):
 def currency_consistency(df):
     """How often paid and received amounts agree, split by currency match.
 
-    The original notebook checked this on same-currency rows only, found 100%
-    agreement, and recommended keeping both amount columns anyway. Splitting by
-    currency match shows whether the columns ever carry distinct information.
+    Compare both groups to see when the two amount columns carry distinct information.
     """
     mismatch = df["Payment Currency"].ne(df["Receiving Currency"])
     amounts_equal = df["Amount Paid"].eq(df["Amount Received"])
@@ -428,7 +471,9 @@ def currency_consistency(df):
     return table
 
 
-# ----------------------------------------------------------- graph / network
+# ==============================================================================
+# Graph / network
+# ==============================================================================
 
 
 def account_activity(df):
@@ -467,19 +512,22 @@ def account_activity(df):
 
 def activity_contrast(account_df):
     """Compare laundering-involved accounts against the rest."""
-    metrics = ["Degree", "Counterparties", "Sent_Count", "Recv_Count",
-               "Sent_Total", "Recv_Total", "Flow Ratio"]
-    return (
-        account_df.groupby("Is Laundering Account")[metrics]
-        .agg(["median", "mean"]).round(2).T
-    )
+    metrics = [
+        "Degree",
+        "Counterparties",
+        "Sent_Count",
+        "Recv_Count",
+        "Sent_Total",
+        "Recv_Total",
+        "Flow Ratio",
+    ]
+    return account_df.groupby("Is Laundering Account")[metrics].agg(["median", "mean"]).round(2).T
 
 
 def interarrival(df, by="Account", limit=None):
     """Gap in minutes between consecutive transactions of the same account.
 
-    Velocity is cited repeatedly in the original notebook's 'future steps' and
-    never computed. Requires a time-sorted frame.
+    Sort by timestamp first so consecutive events are compared in order.
     """
     work = df[[by, "Timestamp", "Is Laundering"]]
     if limit is not None:
@@ -490,7 +538,9 @@ def interarrival(df, by="Account", limit=None):
     return work.assign(**{"Gap (min)": gap}).dropna(subset=["Gap (min)"])
 
 
-# ------------------------------------------------------------- structuring
+# ==============================================================================
+# Structuring
+# ==============================================================================
 
 
 def round_amount_profile(df, column="Amount Paid"):
@@ -509,12 +559,14 @@ def round_amount_profile(df, column="Amount Paid"):
     }
     rows = []
     for label, mask in checks.items():
-        rows.append({
-            "Check": label,
-            "All %": round(mask.mean() * 100, 3),
-            "Legitimate %": round(mask[df["Is Laundering"].eq(0)].mean() * 100, 3),
-            "Laundering %": round(mask[df["Is Laundering"].eq(1)].mean() * 100, 3),
-        })
+        rows.append(
+            {
+                "Check": label,
+                "All %": round(mask.mean() * 100, 3),
+                "Legitimate %": round(mask[df["Is Laundering"].eq(0)].mean() * 100, 3),
+                "Laundering %": round(mask[df["Is Laundering"].eq(1)].mean() * 100, 3),
+            }
+        )
     return pd.DataFrame(rows)
 
 
@@ -528,7 +580,9 @@ def repeated_amounts(df, min_repeats=3):
     return grp[grp["Repeats"] >= min_repeats].sort_values("Repeats", ascending=False).reset_index()
 
 
-# ------------------------------------------------------------------ leakage
+# ==============================================================================
+# Leakage
+# ==============================================================================
 
 
 def account_overlap_across_time(df, cutoff):
@@ -579,7 +633,9 @@ def attempts_straddling(attempt_profile_df, cutoff):
 # =====================================================================
 
 
-# ------------------------------------------------------------- 1. hubs
+# ==============================================================================
+# 1. Hubs
+# ==============================================================================
 
 
 def identify_hubs(account_df, degree_quantile=0.9999, min_counterparties=500):
@@ -592,9 +648,8 @@ def identify_hubs(account_df, degree_quantile=0.9999, min_counterparties=500):
     effect. Flagging them lets the network comparison be re-run without them.
     """
     threshold = account_df["Degree"].quantile(degree_quantile)
-    is_hub = (
-        account_df["Degree"].ge(threshold)
-        | account_df["Counterparties"].ge(min_counterparties)
+    is_hub = account_df["Degree"].ge(threshold) | account_df["Counterparties"].ge(
+        min_counterparties
     )
     return account_df.assign(**{"Is Hub": is_hub}), {
         "Degree threshold": float(threshold),
@@ -613,12 +668,9 @@ def hub_impact(account_df):
     """
     metrics = ["Degree", "Counterparties", "Sent_Count", "Recv_Count"]
     with_hubs = account_df.groupby("Is Laundering Account")[metrics].median()
-    without = (account_df[~account_df["Is Hub"]]
-               .groupby("Is Laundering Account")[metrics].median())
+    without = account_df[~account_df["Is Hub"]].groupby("Is Laundering Account")[metrics].median()
 
-    out = pd.concat(
-        {"All accounts": with_hubs.T, "Hubs excluded": without.T}, axis=1
-    )
+    out = pd.concat({"All accounts": with_hubs.T, "Hubs excluded": without.T}, axis=1)
     out.columns = [f"{a} | {'laundering' if b else 'clean'}" for a, b in out.columns]
     return out
 
@@ -626,33 +678,95 @@ def hub_impact(account_df):
 def hub_detail(account_df, trans, top_n=20):
     """Who the hubs actually are: entity, bank, and share of total volume."""
     hubs = account_df.nlargest(top_n, "Degree")[
-        ["Account ID", "Degree", "Sent_Count", "Recv_Count",
-         "Counterparties", "Laundering Rows", "Is Laundering Account"]
+        [
+            "Account ID",
+            "Degree",
+            "Sent_Count",
+            "Recv_Count",
+            "Counterparties",
+            "Laundering Rows",
+            "Is Laundering Account",
+        ]
     ].copy()
 
-    names = (trans[["Account", "Sender Bank Name", "Sender Entity Name"]]
-             .drop_duplicates(subset="Account")
-             .rename(columns={"Account": "Account ID",
-                              "Sender Bank Name": "Bank",
-                              "Sender Entity Name": "Entity"}))
+    names = (
+        trans[["Account", "Sender Bank Name", "Sender Entity Name"]]
+        .drop_duplicates(subset="Account")
+        .rename(
+            columns={
+                "Account": "Account ID",
+                "Sender Bank Name": "Bank",
+                "Sender Entity Name": "Entity",
+            }
+        )
+    )
     hubs = hubs.merge(names, on="Account ID", how="left")
     hubs["Share of all rows %"] = (hubs["Degree"] / (2 * len(trans)) * 100).round(3)
     return hubs
 
 
-# ----------------------------------------------------- 2. jurisdiction
+# ==============================================================================
+# 2. Jurisdiction
+# ==============================================================================
 
 
 COUNTRY_HINTS = {
-    "Australia", "Austria", "Belgium", "Brazil", "Bulgaria", "Canada", "China",
-    "Croatia", "Cyprus", "Czechia", "Denmark", "Estonia", "Finland", "France",
-    "Germany", "Greece", "Hong Kong", "Hungary", "Iceland", "India",
-    "Indonesia", "Ireland", "Israel", "Italy", "Japan", "Korea", "Latvia",
-    "Lithuania", "Luxembourg", "Malaysia", "Malta", "Mexico", "Netherlands",
-    "New Zealand", "Norway", "Pakistan", "Poland", "Portugal", "Romania",
-    "Russia", "Saudi Arabia", "Singapore", "Slovakia", "Slovenia",
-    "South Africa", "Spain", "Sweden", "Switzerland", "Taiwan", "Thailand",
-    "Turkey", "UAE", "UK", "Ukraine", "USA", "Vietnam",
+    "Australia",
+    "Austria",
+    "Belgium",
+    "Brazil",
+    "Bulgaria",
+    "Canada",
+    "China",
+    "Croatia",
+    "Cyprus",
+    "Czechia",
+    "Denmark",
+    "Estonia",
+    "Finland",
+    "France",
+    "Germany",
+    "Greece",
+    "Hong Kong",
+    "Hungary",
+    "Iceland",
+    "India",
+    "Indonesia",
+    "Ireland",
+    "Israel",
+    "Italy",
+    "Japan",
+    "Korea",
+    "Latvia",
+    "Lithuania",
+    "Luxembourg",
+    "Malaysia",
+    "Malta",
+    "Mexico",
+    "Netherlands",
+    "New Zealand",
+    "Norway",
+    "Pakistan",
+    "Poland",
+    "Portugal",
+    "Romania",
+    "Russia",
+    "Saudi Arabia",
+    "Singapore",
+    "Slovakia",
+    "Slovenia",
+    "South Africa",
+    "Spain",
+    "Sweden",
+    "Switzerland",
+    "Taiwan",
+    "Thailand",
+    "Turkey",
+    "UAE",
+    "UK",
+    "Ukraine",
+    "USA",
+    "Vietnam",
 }
 
 # Not a country. The dataset labels crypto exchanges "Crytpo Bank #n" - the
@@ -695,8 +809,7 @@ def bank_prefix_census(series, top=30):
     census = prefix.value_counts().rename("Accounts").to_frame().head(top)
     census["Recognised as country"] = census.index.isin(COUNTRY_HINTS)
     census["Mapped to"] = [
-        name if name in COUNTRY_HINTS
-        else NON_COUNTRY_LABELS.get(name, "Domestic/Other")
+        name if name in COUNTRY_HINTS else NON_COUNTRY_LABELS.get(name, "Domestic/Other")
         for name in census.index
     ]
     return census
@@ -708,19 +821,23 @@ def jurisdiction_analysis(trans, top_pairs=20):
     Cross-border movement is the most widely used risk indicator in real AML
     practice, so a financial-crime audience will look for it first.
     """
-    work = pd.DataFrame({
-        "Sender Country": extract_bank_country(trans["Sender Bank Name"]),
-        "Receiver Country": extract_bank_country(trans["Receiver Bank Name"]),
-        "Is Laundering": trans["Is Laundering"],
-    })
-    work["Cross Border"] = work["Sender Country"].astype(str).ne(
-        work["Receiver Country"].astype(str))
+    work = pd.DataFrame(
+        {
+            "Sender Country": extract_bank_country(trans["Sender Bank Name"]),
+            "Receiver Country": extract_bank_country(trans["Receiver Bank Name"]),
+            "Is Laundering": trans["Is Laundering"],
+        }
+    )
+    work["Cross Border"] = (
+        work["Sender Country"].astype(str).ne(work["Receiver Country"].astype(str))
+    )
 
     by_sender = risk_by(work, "Sender Country").head(20)
     by_receiver = risk_by(work, "Receiver Country").head(20)
-    by_cross = risk_by(work.assign(
-        Flow=np.where(work["Cross Border"], "Cross-border", "Same jurisdiction")
-    ), "Flow")
+    by_cross = risk_by(
+        work.assign(Flow=np.where(work["Cross Border"], "Cross-border", "Same jurisdiction")),
+        "Flow",
+    )
 
     pair = work.groupby(
         [work["Sender Country"].astype(str), work["Receiver Country"].astype(str)],
@@ -738,7 +855,9 @@ def jurisdiction_analysis(trans, top_pairs=20):
     }
 
 
-# ---------------------------------------------------------- 3. entities
+# ==============================================================================
+# 3. Entities
+# ==============================================================================
 
 
 _ENTITY_TYPE_RE = re.compile(r"^(.+?)\s+#\d+$")
@@ -767,20 +886,31 @@ def entity_analysis(trans):
     """
     # Built column by column rather than copying the name columns, which are
     # five million strings each.
-    work = pd.DataFrame({
-        "Sender Entity Type": extract_entity_type(trans["Sender Entity Name"]),
-        "Receiver Entity Type": extract_entity_type(trans["Receiver Entity Name"]),
-        "Same Entity": trans["Sender Entity ID"].eq(trans["Receiver Entity ID"]),
-        "Is Laundering": trans["Is Laundering"],
-    })
+    work = pd.DataFrame(
+        {
+            "Sender Entity Type": extract_entity_type(trans["Sender Entity Name"]),
+            "Receiver Entity Type": extract_entity_type(trans["Receiver Entity Name"]),
+            "Same Entity": trans["Sender Entity ID"].eq(trans["Receiver Entity ID"]),
+            "Is Laundering": trans["Is Laundering"],
+        }
+    )
 
-    same = risk_by(work.assign(
-        Relationship=np.where(work["Same Entity"], "Same entity", "Different entity")
-    ), "Relationship")
+    same = risk_by(
+        work.assign(Relationship=np.where(work["Same Entity"], "Same entity", "Different entity")),
+        "Relationship",
+    )
 
     pair = pd.crosstab(work["Sender Entity Type"], work["Receiver Entity Type"])
-    pair_rate = pd.crosstab(work["Sender Entity Type"], work["Receiver Entity Type"],
-                            values=work["Is Laundering"], aggfunc="mean").mul(100).round(4)
+    pair_rate = (
+        pd.crosstab(
+            work["Sender Entity Type"],
+            work["Receiver Entity Type"],
+            values=work["Is Laundering"],
+            aggfunc="mean",
+        )
+        .mul(100)
+        .round(4)
+    )
 
     return {
         "by_sender_type": risk_by(work, "Sender Entity Type"),
@@ -798,7 +928,9 @@ def accounts_per_entity(accounts):
     return per.describe().round(2), per.value_counts().sort_index().head(15)
 
 
-# ------------------------------------------------------- 4. pass-through
+# ==============================================================================
+# 4. Pass-through
+# ==============================================================================
 
 
 def passthrough(trans, window_hours=24, tolerance=0.10):
@@ -816,56 +948,61 @@ def passthrough(trans, window_hours=24, tolerance=0.10):
     # Group on integer codes rather than account strings: merge_asof with a
     # string `by` key over 5M rows and ~500k groups is markedly slower, and the
     # codes only have to be consistent between the two frames.
-    codes, _ = pd.factorize(
-        pd.concat([trans["Account"], trans["Account.1"]], ignore_index=True)
-    )
+    codes, _ = pd.factorize(pd.concat([trans["Account"], trans["Account.1"]], ignore_index=True))
     n = len(trans)
     out_codes, in_codes = codes[:n], codes[n:]
 
-    outgoing = (pd.DataFrame({
-        "Acct": out_codes,
-        "t_out": trans["Timestamp"].to_numpy(),
-        "amt_out": trans["Amount Paid"].to_numpy(),
-        "Is Laundering": trans["Is Laundering"].to_numpy(),
-    }).sort_values("t_out", kind="mergesort"))
+    outgoing = pd.DataFrame(
+        {
+            "Acct": out_codes,
+            "t_out": trans["Timestamp"].to_numpy(),
+            "amt_out": trans["Amount Paid"].to_numpy(),
+            "Is Laundering": trans["Is Laundering"].to_numpy(),
+        }
+    ).sort_values("t_out", kind="mergesort")
 
-    incoming = (pd.DataFrame({
-        "Acct": in_codes,
-        "t_in": trans["Timestamp"].to_numpy(),
-        "amt_in": trans["Amount Received"].to_numpy(),
-    }).sort_values("t_in", kind="mergesort"))
+    incoming = pd.DataFrame(
+        {
+            "Acct": in_codes,
+            "t_in": trans["Timestamp"].to_numpy(),
+            "amt_in": trans["Amount Received"].to_numpy(),
+        }
+    ).sort_values("t_in", kind="mergesort")
 
     merged = pd.merge_asof(
-        outgoing, incoming,
-        left_on="t_out", right_on="t_in", by="Acct",
-        direction="backward", tolerance=pd.Timedelta(hours=window_hours),
+        outgoing,
+        incoming,
+        left_on="t_out",
+        right_on="t_in",
+        by="Acct",
+        direction="backward",
+        tolerance=pd.Timedelta(hours=window_hours),
         allow_exact_matches=True,
     )
 
-    merged["Dwell (hours)"] = (
-        (merged["t_out"] - merged["t_in"]).dt.total_seconds() / 3600
-    )
+    merged["Dwell (hours)"] = (merged["t_out"] - merged["t_in"]).dt.total_seconds() / 3600
     ratio = merged["amt_out"] / merged["amt_in"].replace(0, np.nan)
     merged["Amount Ratio"] = ratio
-    merged["Is Passthrough"] = (
-        merged["t_in"].notna() & ratio.sub(1).abs().le(tolerance)
-    )
+    merged["Is Passthrough"] = merged["t_in"].notna() & ratio.sub(1).abs().le(tolerance)
 
     summary = merged.groupby("Is Laundering")["Is Passthrough"].agg(
         Transfers="size", Passthroughs="sum"
     )
-    summary["Passthrough %"] = (
-        summary["Passthroughs"] / summary["Transfers"] * 100
-    ).round(3)
+    summary["Passthrough %"] = (summary["Passthroughs"] / summary["Transfers"] * 100).round(3)
 
-    dwell = merged.dropna(subset=["Dwell (hours)"]).groupby("Is Laundering")[
-        "Dwell (hours)"
-    ].describe().round(3)
+    dwell = (
+        merged.dropna(subset=["Dwell (hours)"])
+        .groupby("Is Laundering")["Dwell (hours)"]
+        .describe()
+        .round(3)
+    )
 
     return merged, summary, dwell
 
 
-# -------------------------------------------------------- 5. lifetime
+# ==============================================================================
+# 5. Lifetime
+# ==============================================================================
 
 
 def account_lifetime(trans):
@@ -874,12 +1011,17 @@ def account_lifetime(trans):
     Conduit accounts are often short-lived: they appear, move funds and stop.
     Span is measured across both sending and receiving roles.
     """
-    events = pd.concat([
-        trans[["Account", "Timestamp", "Is Laundering"]]
-        .rename(columns={"Account": "Account ID"}),
-        trans[["Account.1", "Timestamp", "Is Laundering"]]
-        .rename(columns={"Account.1": "Account ID"}),
-    ], ignore_index=True)
+    events = pd.concat(
+        [
+            trans[["Account", "Timestamp", "Is Laundering"]].rename(
+                columns={"Account": "Account ID"}
+            ),
+            trans[["Account.1", "Timestamp", "Is Laundering"]].rename(
+                columns={"Account.1": "Account ID"}
+            ),
+        ],
+        ignore_index=True,
+    )
 
     life = events.groupby("Account ID", observed=True).agg(
         First_Seen=("Timestamp", "min"),
@@ -887,19 +1029,19 @@ def account_lifetime(trans):
         Events=("Timestamp", "size"),
         Laundering_Rows=("Is Laundering", "sum"),
     )
-    life["Span (days)"] = (
-        (life["Last_Seen"] - life["First_Seen"]).dt.total_seconds() / 86400
-    )
+    life["Span (days)"] = (life["Last_Seen"] - life["First_Seen"]).dt.total_seconds() / 86400
     life["Is Laundering Account"] = life["Laundering_Rows"] > 0
     return life.reset_index()
 
 
 def lifetime_contrast(life):
-    return (life.groupby("Is Laundering Account")[["Span (days)", "Events"]]
-            .describe().round(2).T)
+    """Compare activity spans and event counts by account laundering status."""
+    return life.groupby("Is Laundering Account")[["Span (days)", "Events"]].describe().round(2).T
 
 
-# ------------------------------------------------------- 6. integrity
+# ==============================================================================
+# 6. Integrity
+# ==============================================================================
 
 
 def integrity_checks(trans, accounts):
@@ -908,31 +1050,41 @@ def integrity_checks(trans, accounts):
     zero_paid = trans["Amount Paid"].eq(0)
     zero_recv = trans["Amount Received"].eq(0)
 
-    checks = pd.DataFrame([
-        {"Check": "Self-transfers (Account == Account.1)",
-         "Rows": int(self_loop.sum()),
-         "% of file": round(self_loop.mean() * 100, 4),
-         "Laundering": int(trans.loc[self_loop, "Is Laundering"].sum())},
-        {"Check": "Amount Paid == 0",
-         "Rows": int(zero_paid.sum()),
-         "% of file": round(zero_paid.mean() * 100, 4),
-         "Laundering": int(trans.loc[zero_paid, "Is Laundering"].sum())},
-        {"Check": "Amount Received == 0",
-         "Rows": int(zero_recv.sum()),
-         "% of file": round(zero_recv.mean() * 100, 4),
-         "Laundering": int(trans.loc[zero_recv, "Is Laundering"].sum())},
-        {"Check": "Exact duplicate rows",
-         "Rows": int(trans.duplicated().sum()),
-         "% of file": round(trans.duplicated().mean() * 100, 4),
-         "Laundering": pd.NA},
-    ])
+    checks = pd.DataFrame(
+        [
+            {
+                "Check": "Self-transfers (Account == Account.1)",
+                "Rows": int(self_loop.sum()),
+                "% of file": round(self_loop.mean() * 100, 4),
+                "Laundering": int(trans.loc[self_loop, "Is Laundering"].sum()),
+            },
+            {
+                "Check": "Amount Paid == 0",
+                "Rows": int(zero_paid.sum()),
+                "% of file": round(zero_paid.mean() * 100, 4),
+                "Laundering": int(trans.loc[zero_paid, "Is Laundering"].sum()),
+            },
+            {
+                "Check": "Amount Received == 0",
+                "Rows": int(zero_recv.sum()),
+                "% of file": round(zero_recv.mean() * 100, 4),
+                "Laundering": int(trans.loc[zero_recv, "Is Laundering"].sum()),
+            },
+            {
+                "Check": "Exact duplicate rows",
+                "Rows": int(trans.duplicated().sum()),
+                "% of file": round(trans.duplicated().mean() * 100, 4),
+                "Laundering": pd.NA,
+            },
+        ]
+    )
 
-    by_format = (trans.assign(Self=self_loop)
-                 .groupby("Payment Format", observed=True)["Self"]
-                 .agg(Rows="size", Self_Transfers="sum"))
-    by_format["Self %"] = (
-        by_format["Self_Transfers"] / by_format["Rows"] * 100
-    ).round(2)
+    by_format = (
+        trans.assign(Self=self_loop)
+        .groupby("Payment Format", observed=True)["Self"]
+        .agg(Rows="size", Self_Transfers="sum")
+    )
+    by_format["Self %"] = (by_format["Self_Transfers"] / by_format["Rows"] * 100).round(2)
 
     pairs = accounts[["Bank Name", "Bank ID"]].drop_duplicates()
     ids_per_name = pairs.groupby("Bank Name")["Bank ID"].nunique()
@@ -947,7 +1099,9 @@ def integrity_checks(trans, accounts):
     return checks, by_format, bank_consistency, ids_per_name.nlargest(10)
 
 
-# ------------------------------------------------- 7. topology examples
+# ==============================================================================
+# 7. Topology examples
+# ==============================================================================
 
 
 def pick_example_attempt(patterns, profile, pattern_type, target_rows=8):
@@ -955,23 +1109,17 @@ def pick_example_attempt(patterns, profile, pattern_type, target_rows=8):
     candidates = profile[profile["Pattern Type"].eq(pattern_type)]
     if candidates.empty:
         return None, None
-    best = (candidates.assign(_d=(candidates["Rows"] - target_rows).abs())
-            .sort_values("_d").iloc[0])
-    rows = (patterns[patterns["Attempt ID"].eq(best["Attempt ID"])]
-            .sort_values("Timestamp"))
+    best = candidates.assign(_d=(candidates["Rows"] - target_rows).abs()).sort_values("_d").iloc[0]
+    rows = patterns[patterns["Attempt ID"].eq(best["Attempt ID"])].sort_values("Timestamp")
     return best, rows
 
 
 def draw_attempt(rows, title, ax, node_colour="#9947dc", edge_colour="#6b21a8"):
     """Circular node-link diagram of one laundering attempt.
 
-    Hand-rolled rather than pulled from networkx: this is the only graph drawing
-    in the notebook and it is not worth an extra dependency the group then has
-    to install.
+    Draw the scheme directly with Matplotlib to avoid an extra graph dependency.
     """
-    nodes = list(dict.fromkeys(
-        list(rows["Account"]) + list(rows["Account.1"])
-    ))
+    nodes = list(dict.fromkeys(list(rows["Account"]) + list(rows["Account.1"])))
     n = len(nodes)
     angles = np.linspace(0, 2 * np.pi, n, endpoint=False)
     pos = {node: (np.cos(a), np.sin(a)) for node, a in zip(nodes, angles)}
@@ -983,25 +1131,45 @@ def draw_attempt(rows, title, ax, node_colour="#9947dc", edge_colour="#6b21a8"):
         counts[key] = counts.get(key, 0) + 1
         curve = 0.12 * counts[key]
         ax.annotate(
-            "", xy=b, xytext=a,
-            arrowprops=dict(arrowstyle="-|>", color=edge_colour, alpha=0.75,
-                            lw=1.2, shrinkA=9, shrinkB=9,
-                            connectionstyle=f"arc3,rad={curve}"),
+            "",
+            xy=b,
+            xytext=a,
+            arrowprops=dict(
+                arrowstyle="-|>",
+                color=edge_colour,
+                alpha=0.75,
+                lw=1.2,
+                shrinkA=9,
+                shrinkB=9,
+                connectionstyle=f"arc3,rad={curve}",
+            ),
         )
 
     xs = [pos[nd][0] for nd in nodes]
     ys = [pos[nd][1] for nd in nodes]
     ax.scatter(xs, ys, s=320, c=node_colour, zorder=3, edgecolors="white", linewidths=1.5)
     for nd in nodes:
-        ax.annotate(nd[-4:], pos[nd], ha="center", va="center",
-                    fontsize=6, color="white", zorder=4, fontweight="bold")
+        ax.annotate(
+            nd[-4:],
+            pos[nd],
+            ha="center",
+            va="center",
+            fontsize=6,
+            color="white",
+            zorder=4,
+            fontweight="bold",
+        )
 
     ax.set_title(title, fontsize=10, fontweight="bold")
-    ax.set_xlim(-1.4, 1.4); ax.set_ylim(-1.4, 1.4)
-    ax.set_aspect("equal"); ax.axis("off")
+    ax.set_xlim(-1.4, 1.4)
+    ax.set_ylim(-1.4, 1.4)
+    ax.set_aspect("equal")
+    ax.axis("off")
 
 
-# -------------------------------------------- 8. candidate feature table
+# ==============================================================================
+# 8. Candidate feature table
+# ==============================================================================
 
 
 def candidate_features(trans, account_df, life):
@@ -1017,38 +1185,60 @@ def candidate_features(trans, account_df, life):
             ratio = round(float(laund) / float(legit), 2) if float(legit) else np.nan
         except (TypeError, ValueError, ZeroDivisionError):
             ratio = np.nan
-        rows.append({"Feature": name, "Legitimate": legit, "Laundering": laund,
-                     "Ratio": ratio, "Note": note})
+        rows.append(
+            {
+                "Feature": name,
+                "Legitimate": legit,
+                "Laundering": laund,
+                "Ratio": ratio,
+                "Note": note,
+            }
+        )
 
     g = trans.groupby("Is Laundering", observed=True)
-    add("Amount Paid (median)",
+    add(
+        "Amount Paid (median)",
         round(g["Amount Paid"].median().get(0, np.nan), 2),
         round(g["Amount Paid"].median().get(1, np.nan), 2),
-        "Monetary scale")
+        "Monetary scale",
+    )
 
     cross = trans["From Bank"].ne(trans["To Bank"])
-    add("Cross-bank share %",
+    add(
+        "Cross-bank share %",
         round(cross[trans["Is Laundering"].eq(0)].mean() * 100, 2),
         round(cross[trans["Is Laundering"].eq(1)].mean() * 100, 2),
-        "Network routing")
+        "Network routing",
+    )
 
     ach = trans["Payment Format"].astype(str).eq("ACH")
-    add("ACH share %",
+    add(
+        "ACH share %",
         round(ach[trans["Is Laundering"].eq(0)].mean() * 100, 2),
         round(ach[trans["Is Laundering"].eq(1)].mean() * 100, 2),
-        "Channel - check for generator artefact")
+        "Channel - check for generator artefact",
+    )
 
     a = account_df.groupby("Is Laundering Account")
-    add("Account degree (median)",
+    add(
+        "Account degree (median)",
         a["Degree"].median().get(False, np.nan),
-        a["Degree"].median().get(True, np.nan), "Account level")
-    add("Counterparties (median)",
+        a["Degree"].median().get(True, np.nan),
+        "Account level",
+    )
+    add(
+        "Counterparties (median)",
         a["Counterparties"].median().get(False, np.nan),
-        a["Counterparties"].median().get(True, np.nan), "Account level")
+        a["Counterparties"].median().get(True, np.nan),
+        "Account level",
+    )
 
     l = life.groupby("Is Laundering Account")
-    add("Active span days (median)",
+    add(
+        "Active span days (median)",
         round(l["Span (days)"].median().get(False, np.nan), 2),
-        round(l["Span (days)"].median().get(True, np.nan), 2), "Account level")
+        round(l["Span (days)"].median().get(True, np.nan), 2),
+        "Account level",
+    )
 
     return pd.DataFrame(rows)

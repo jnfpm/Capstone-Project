@@ -1,28 +1,32 @@
-"""Step 1 of preprocessing, SQL version: build the joined HI-Small table.
+"""Build the full HI-Small transaction table before sampling.
 
-DuckDB does the joins. Python is used only for the two things SQL cannot do
-cleanly here:
-  * parsing HI-Small_Patterns.txt (text blocks, not a table) -> eda_utils.load_patterns
-  * country / entity type from names -> eda_utils, run on DISTINCT names only
+Inputs
+    HI-Small_Trans.csv, HI-Small_accounts.csv and HI-Small_Patterns.txt from the
+    data directory resolved by eda_utils (local fallback: aml/data/raw/).
+    Python parses scheme records and extracts attributes from distinct names.
+    DuckDB joins both account lookups and the scheme records to transactions.
 
-Runs on the FULL file. No sampling.
-Output: data/processed/hi_small_joined.parquet  (+ .csv)
+Outputs
+    aml/data/processed/hi_small_joined.parquet and hi_small_joined.csv.
 
-Needs:  pip install duckdb pyarrow
+Run from the repository root
+    uv run --locked python aml/src/join_sql.py
 """
 
 import sys
 import time
 from pathlib import Path
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / "src" / "eda_utils.py").is_file())   # the aml_pipeline folder
+ROOT = next(
+    p for p in Path(__file__).resolve().parents if (p / "src" / "eda_utils.py").is_file()
+)  # Locate aml/ independently of the working directory.
 sys.path.insert(0, str(ROOT / "src"))
 
 import duckdb
 import pandas as pd
 import eda_utils
 
-RAW = eda_utils.DATA_DIR   # Kaggle download (kagglehub) if available, else data/raw/
+RAW = eda_utils.DATA_DIR  # Kaggle download (kagglehub) if available, else data/raw/
 OUT_DIR = ROOT / "data" / "processed"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 PARQUET = OUT_DIR / "hi_small_joined.parquet"
@@ -41,6 +45,7 @@ t0 = time.time()
 
 
 def step(msg):
+    """Report progress for the current processing stage."""
     print(f"[{time.time() - t0:6.1f}s] {msg}")
 
 
@@ -55,7 +60,9 @@ def first_df(result, must_have):
 
 con = duckdb.connect()
 
-# ------------------------------------------------------------------ 1. raw tables
+# ==============================================================================
+# 1. Raw tables
+# ==============================================================================
 # The transactions CSV has TWO columns both called "Account". Names and types are
 # set explicitly so the receiver column is "Account.1" (same as pandas) and no
 # ID gets guessed as a number.
@@ -110,7 +117,9 @@ dup_key = con.execute("""
 step(f"accounts: {n_acc:,} rows, duplicate (Bank ID, Account Number) keys: {dup_key}")
 assert dup_key == 0, "duplicate account keys would multiply transaction rows"
 
-# ------------------------------------------------------------------ 2. lookups from Python
+# ==============================================================================
+# 2. Lookups from Python
+# ==============================================================================
 step("country / entity type on distinct names (eda_utils)...")
 banks = con.execute('SELECT DISTINCT "Bank Name" FROM accounts').df()
 banks["Country"] = eda_utils.extract_bank_country(banks["Bank Name"]).values
@@ -122,8 +131,18 @@ step(f"{len(banks):,} bank names, {len(ents):,} entity names mapped")
 
 step("parsing patterns file (eda_utils)...")
 pat = first_df(eda_utils.load_patterns(), must_have="Attempt ID")
-pat = pat[["Timestamp", "From Bank", "Account", "To Bank", "Account.1",
-           "Amount Paid", "Attempt ID", "Pattern Type"]].copy()
+pat = pat[
+    [
+        "Timestamp",
+        "From Bank",
+        "Account",
+        "To Bank",
+        "Account.1",
+        "Amount Paid",
+        "Attempt ID",
+        "Pattern Type",
+    ]
+].copy()
 pat["Timestamp"] = pd.to_datetime(pat["Timestamp"])
 con.register("patterns_df", pat)
 # Bank codes are zero-padded in the .txt ('021174') but not in the CSV ('21174').
@@ -143,7 +162,9 @@ con.execute("""
 """)
 step(f"patterns: {len(pat):,} rows")
 
-# ------------------------------------------------------------------ 3. the join
+# ==============================================================================
+# 3. The join
+# ==============================================================================
 # Accounts joined TWICE: once for the sender, once for the receiver.
 # Key is (Bank ID, Account Number) - account number alone is not unique
 # (518,573 distinct across 518,581 rows). LEFT joins so nothing is dropped.
@@ -193,18 +214,22 @@ con.execute("""
 """)
 step("join done")
 
-# ------------------------------------------------------------------ 4. checks
+# ==============================================================================
+# 4. Checks
+# ==============================================================================
 q = lambda sql: con.execute(sql).fetchone()[0]
 
-rows        = q("SELECT COUNT(*) FROM joined")
-positives   = q('SELECT SUM("Is Laundering") FROM joined')
-pat_rows    = q('SELECT COUNT("Attempt ID") FROM joined')
-attempts    = q('SELECT COUNT(DISTINCT "Attempt ID") FROM joined')
-unm_from    = q('SELECT COUNT(*) FROM joined WHERE "Bank Name_from" IS NULL')
-unm_to      = q('SELECT COUNT(*) FROM joined WHERE "Bank Name_to" IS NULL')
-no_country  = q('SELECT COUNT(*) FROM joined WHERE "Country_from" IS NULL OR "Country_to" IS NULL')
-pat_not_lau = q('SELECT COUNT(*) FROM joined WHERE "Attempt ID" IS NOT NULL AND "Is Laundering" = 0')
-self_tr     = q("SELECT SUM(self_transfer) FROM joined")
+rows = q("SELECT COUNT(*) FROM joined")
+positives = q('SELECT SUM("Is Laundering") FROM joined')
+pat_rows = q('SELECT COUNT("Attempt ID") FROM joined')
+attempts = q('SELECT COUNT(DISTINCT "Attempt ID") FROM joined')
+unm_from = q('SELECT COUNT(*) FROM joined WHERE "Bank Name_from" IS NULL')
+unm_to = q('SELECT COUNT(*) FROM joined WHERE "Bank Name_to" IS NULL')
+no_country = q('SELECT COUNT(*) FROM joined WHERE "Country_from" IS NULL OR "Country_to" IS NULL')
+pat_not_lau = q(
+    'SELECT COUNT(*) FROM joined WHERE "Attempt ID" IS NOT NULL AND "Is Laundering" = 0'
+)
+self_tr = q("SELECT SUM(self_transfer) FROM joined")
 
 print("\n================ CHECKS ================")
 print(f"source rows:          {n_raw:>10,}   expected {EXPECTED_SOURCE_ROWS:,}")
@@ -224,12 +249,14 @@ assert rows == n_trans, "row count changed during the join - a key is not unique
 print("\ncolumns:")
 print([r[0] for r in con.execute("DESCRIBE joined").fetchall()])
 
-# ------------------------------------------------------------------ 5. save
+# ==============================================================================
+# 5. Save
+# ==============================================================================
 step(f"saving {PARQUET} ...")
 con.execute(f"COPY joined TO '{PARQUET.as_posix()}' (FORMAT PARQUET)")
 step(f"parquet done. {PARQUET.stat().st_size / 1e6:.0f} MB")
 
-# CSV copy for teammates. Excel cannot open it (limit 1,048,576 rows).
+# Export the CSV used by verify_join.py alongside the pipeline Parquet file.
 step(f"saving {CSV} (takes a minute or two)...")
 con.execute(f"COPY joined TO '{CSV.as_posix()}' (HEADER, DELIMITER ',')")
 step(f"csv done. {CSV.stat().st_size / 1e6:.0f} MB")
