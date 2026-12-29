@@ -377,12 +377,12 @@ removes the packages again.
 - `onnxruntime` has no build for Intel Macs, and Streamlit Community Cloud installs neither the
   extra packages nor the model. Both use keyword search.
 
-What it adds, on the same 102 questions:
+What it adds, on the same 102 questions (measured 29 Dec 2026, the same result on three runs):
 
 | | as typed | assistant |
 |---|---|---|
 | keyword | 45/102 | 98/102 |
-| hybrid | 78/102 | 101/102 |
+| hybrid | 73/102 | 101/102 |
 
 So it helps most when a question is searched as typed. When the agent writes the searches, as it
 does in the app, keyword search already finds almost everything and the model adds little.
