@@ -465,6 +465,7 @@ in each Langfuse trace.
 | Full set, set 1 | 28 Dec 17:56 | `claude-opus-5-5` | with P12 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v1.txt` |
 | Full set, set 2 | 28 Dec 23:49 | `claude-opus-5-5` | with P13 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v2.txt` |
 | Full set, set 3 | 29 Dec 01:35 | `claude-opus-5-5` | with P14 and the retry note | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v3.txt` |
+| Full set, set 4 | 29 Dec 02:34 | `claude-opus-5-5` | one schema key per finding (final) | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v4.txt` |
 
 In set 3, case 10's first answer had a five-sentence summary and was rejected.
 The retry received the validation message and returned three sentences.
@@ -486,14 +487,48 @@ runs where the type appeared.
 | Partial totals presented as complete (truncated history) | 1 | 3519372 v1 | P2 | No |
 | Payment direction stated without citing both accounts | 1 | 3519372 v2 | P3 | No |
 
-The three largest types (14 of 21 failures) are now fixed in code and cannot
-recur. The partial-assessment type appeared on test alert 4208632 v2. It was fixed
-after the test runs: the JSON schema now requires one key per finding, so the
-model cannot leave one out. The fix is checked on validation alerts only; the
-test result stays as recorded. The four smaller ones are fixed in the prompt only and each appeared
-once or twice, so new runs are still checked for them. Three runs stopped on
+The four types fixed in code (16 of 21 failures) cannot recur. The
+partial-assessment type appeared on test alert 4208632 v2 and was fixed after
+the test runs (see below). The three smaller ones are fixed in the prompt only
+and each appeared once, so new runs are still checked for them. Three runs stopped on
 API limits (credit, then the workspace spend limit). They are reported apart
 as not graded and are not counted above.
+
+### Mediator results on the test alerts
+
+Each test alert ran once per frozen version and was never rerun to improve a
+result. The labels were not shown to the agents.
+
+| Run | Version | Mediator result |
+|---|---|---|
+| 4208632 v1 (TP) | frozen `1cc2029`, 24 Dec | Complete. All 3 findings `supported`. Summary had 5 sentences (the rule asks for 2 to 4). |
+| 4831090 v1 (FP) | frozen `1cc2029`, 24 Dec | Complete. Called a Prosecution `revise` "withdrawn". |
+| 4208632 v2 (TP) | final `25d28ea`, 29 Dec | **Failed: no assessment.** Both attempts assessed only finding 1 of 3 and were rejected by validation. The debate was kept, and no wrong assessment reached the analyst. |
+| 4831090 v2 (FP) | final `25d28ea`, 29 Dec | Complete, first attempt. Debate lines correct; sums and dates checked. |
+
+Result with the version frozen for the test: one of two test alerts has an
+assessment.
+
+**Why 4208632 v2 failed.** The prompt held all 3 findings and the answer was
+not cut off (`end_turn`, about 1,900 of 8,192 output tokens). The model's own
+summary spoke of "all three prosecution findings", but it closed the findings
+list after finding 1. The schema used a list, and a list can only be required
+to have at least one item. The retry resent the same prompt, so the model
+repeated the mistake. This happened in 3 of 70 Mediator attempts in Langfuse;
+in 3391195 v1 the retry had fixed it.
+
+**Changed after the test runs.** Two changes, checked only on the evaluation
+set and validation alerts:
+
+- The retry is told why the first answer was rejected (for example
+  "missing: 2, 3"). Probe set 3 showed it working live: a five-sentence summary
+  was rejected and the retry returned three sentences.
+- The schema requires one named key per finding (`finding_1` to `finding_N`),
+  so with the Anthropic API the model cannot leave a finding out. Probe set 4
+  (23/23) and 3519372 v7 ran with it, all on the first attempt.
+
+The test result above is not changed by these fixes. No test alert was run
+with them.
 
 ### Limits of these scores
 
