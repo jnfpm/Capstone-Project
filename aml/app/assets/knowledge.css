@@ -1,0 +1,97 @@
+#aml-hub .hub-tabs, #aml-hub .hub-row, #aml-hub .hub-nav, #aml-hub .hub-controls {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+}
+#aml-hub .hub-tabs { margin: 1rem 0 1.8rem; border-bottom: 1px solid var(--line); }
+#aml-hub .hub-tabs button { padding: .8rem .5rem; border-bottom: 3px solid transparent; }
+#aml-hub .hub-tabs [aria-pressed=true] { border-color: var(--purple); color: var(--purple); font-weight: 600; }
+#aml-hub .hub-row { justify-content: space-between; flex-wrap: wrap; }
+#aml-hub h2 { margin: 0; }
+#aml-hub p { color: #615d69; margin: .55rem 0 1.35rem; }
+#aml-hub input {
+    border: 1px solid #c9c1db;
+    border-radius: 8px;
+    background: white;
+    padding: .65rem .9rem;
+    color: inherit;
+    width: min(100%, 17rem);
+    font: inherit;
+}
+#aml-hub .hub-grid {
+    display: grid;
+    grid-template-columns: repeat(4,minmax(0,1fr));
+    gap: 1.15rem;
+}
+#aml-hub .hub-grid > * {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    text-align: left;
+    border: 1px solid #ded5f1;
+    border-radius: 14px;
+    padding: 1.15rem;
+    gap: .8rem;
+    color: #575363;
+    line-height: 1.45;
+    text-decoration: none;
+    transition: transform .2s, box-shadow .2s, border-color .2s;
+}
+#aml-hub .hub-grid > :hover {
+    transform: translateY(-3px);
+    border-color: #b69af7;
+    background: white;
+    box-shadow: 0 6px 20px #47248c14;
+}
+#aml-hub .hub-grid strong { font-size: 1.16rem; color: var(--ink); }
+#aml-hub .hub-grid strong span { float: right; color: var(--purple); }
+#aml-hub svg { display: block; width: 100%; }
+#aml-hub .hub-grid svg { background: #f6f2ff; border-radius: 9px; padding: 6%; }
+#aml-hub .preview, #aml-hub .active { color: var(--purple); stroke-width: 4; }
+#aml-hub .past { color: #a28adf; stroke-width: 3; }
+#aml-hub .future { color: #cfc5e4; stroke-width: 2; }
+#aml-hub .future path:first-child { stroke-dasharray: 6 5; }
+#aml-hub circle:not([fill]) { fill: white; stroke: #af95f1; stroke-width: 2; }
+#aml-hub .highlight circle:not([fill]) { fill: var(--purple); stroke: var(--purple); }
+#aml-hub text { font-size: 18px; font-weight: 600; fill: #5431a7; }
+#aml-hub .highlight text { fill: white; }
+#aml-hub .active circle { animation: hub-flow 1.6s ease-in-out infinite; }
+#aml-hub .paused .active circle { animation-play-state: paused; opacity: 0; }
+@keyframes hub-flow {
+    from { transform: translateX(var(--start)); }
+    to { transform: translateX(var(--end)); }
+}
+#aml-hub .hub-layout { display: grid; grid-template-columns: 1.45fr 1fr; gap: 3cqi; }
+#aml-hub .hub-stage { background: #f6f2ff; padding: 1rem; border-radius: 14px; }
+#aml-hub .hub-stage strong, #aml-hub #transfer strong, #aml-hub #library span {
+    color: var(--purple);
+    font-weight: 600;
+}
+#aml-hub .hub-note { font-size: .88rem; }
+#aml-hub #transfer { border-bottom: 1px solid var(--line); margin-bottom: 1rem; }
+#aml-hub #transfer h3 { margin-top: .5rem; font-size: 1.45rem; }
+#aml-hub #simulation button { border-radius: 7px; color: var(--purple); padding: .55rem .7rem; }
+#aml-hub #simulation .hub-row { margin-bottom: 1rem; }
+#aml-hub #simulation #back { padding-left: 0; }
+#aml-hub #simulation #play { background: var(--purple); color: white; min-width: 5rem; justify-content: center; }
+#aml-hub #simulation button:disabled { opacity: .4; cursor: default; }
+#aml-hub #prev-step { margin-left: auto; }
+#aml-hub #library .hub-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+#aml-hub #library span { margin-top: auto; }
+@container (max-width: 1000px) {
+    #aml-hub :is(#library,#catalogue) .hub-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@container (max-width: 790px) {
+    #aml-hub .hub-layout { grid-template-columns: 1fr; }
+}
+@container (max-width: 540px) {
+    #aml-hub :is(#library,#catalogue) .hub-grid { grid-template-columns: 1fr; }
+    #aml-hub .hub-controls, #aml-hub .hub-tabs { gap: .1rem; font-size: .9rem; }
+    #aml-hub #simulation .hub-controls button { padding: .55rem .4rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #aml-hub .active circle { display: none; }
+    #aml-hub .hub-grid > * { transition: none; }
+    #aml-hub .hub-grid > :hover { transform: none; }
+}
+#clear-about #aml-hub [hidden] { display: none; }

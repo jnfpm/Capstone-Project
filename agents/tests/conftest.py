@@ -10,6 +10,7 @@ from agents.store import ParquetStore
 config.MONGODB_URI = ""  # whatever .env says: the app's code under test uses the local store
 
 ALICE, BOB, CAROL, DAVE = "10:A", "20:B", "30:C", "40:D"
+ANALYST = "Alex"
 NOON = pd.Timestamp("2022-09-05 12:00")
 
 
@@ -70,4 +71,9 @@ def parquet_store(tmp_path):
     pd.DataFrame({"currency": list(FX), "units_per_usd": list(FX.values())}).to_csv(
         fx_path, index=False
     )
-    return ParquetStore(files=files, fx_path=fx_path, decisions_path=tmp_path / "decisions.db")
+    return ParquetStore(
+        files=files,
+        fx_path=fx_path,
+        decisions_path=tmp_path / "decisions.db",
+        analyst_labels=(ANALYST, "Sam"),
+    )

@@ -1,5 +1,5 @@
-"""Transactions and analyst decisions: the only code that reads or writes where they are kept,
-local files or MongoDB Atlas.
+"""Transactions, analyst decisions and completed reviews: the only code that reads or writes
+where they are kept, local files or MongoDB Atlas.
 
 Both stores return transactions with the column names of the source files ("Account.1",
 "Amount Paid", ...), so the code that builds the agents' evidence never knows which one ran.
@@ -9,6 +9,7 @@ are never read here.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 from contextlib import closing
@@ -26,6 +27,7 @@ from agents import config
 from agents.decisions import AnalystDecision
 
 Transaction = dict[str, Any]
+Review = dict[str, Any]  # one completed review as a JSON-ready document; chat_tools.py builds it
 
 AML_DATA = config.ROOT / "aml" / "data" / "processed"
 SAMPLE_DIR = AML_DATA / "sample" / "group"  # the subsample the model uses, in three files
@@ -96,6 +98,22 @@ class Store(Protocol):
         """Append, never edit: the newest decision is the current one."""
         ...
 
+    def analyst_labels(self) -> tuple[str, ...]:
+        """Stable identifiers for decisions and dashboard filters."""
+        ...
+
+    def decision_history(self) -> list[AnalystDecision]:
+        """Every decision ever saved, oldest first, including replaced ones: the dashboard
+        counts the decisions made in a period, not only each alert's current one."""
+        ...
+    def latest_review(self, row_id: int) -> Review | None:
+        """The newest completed review of the alert, or None if it was never reviewed."""
+        ...
+
+    def add_review(self, review: Mapping[str, Any]) -> None:
+        """Append a completed review, keyed by its "row_id". Never edit: the newest is current."""
+        ...
+
 
 # ------------------------------------------------------------------ local files
 
@@ -126,15 +144,19 @@ _SELECT = ", ".join(f'"{column}"' for column in OUTPUT_COLUMNS)
 
 
 class ParquetStore:
-    """Transactions in Parquet files, read with DuckDB without loading them whole; decisions in
-    a SQLite file. Used when MONGODB_URI is not set, and by the tests."""
+    """Transactions in Parquet files, read with DuckDB without loading them whole; decisions and
+    reviews in a SQLite file. Used when MONGODB_URI is not set, and by the tests."""
 
     def __init__(
         self,
         files: Sequence[Path] = SAMPLE_FILES,
         fx_path: Path = FX_PATH,
         decisions_path: Path | None = None,
+        *,
+        analyst_labels: Sequence[str] = (),
     ) -> None:
+        # Offline callers supply their own labels. This store cannot authenticate users.
+        self._analyst_labels = tuple(analyst_labels)
         self.files = tuple(Path(path) for path in files)
         self.fx_path = Path(fx_path)
         self.decisions_path = Path(decisions_path or config.DECISIONS_DB_PATH)
@@ -215,14 +237,28 @@ class ParquetStore:
             "row_id INTEGER NOT NULL, "
             "decision TEXT NOT NULL, "
             "note TEXT NOT NULL, "
-            "recorded_at TEXT NOT NULL)"
+            "recorded_at TEXT NOT NULL, "
+            "analyst TEXT NOT NULL DEFAULT '')"
+        )
+        # A file made before analysts were recorded has no analyst column: add it. Its earlier
+        # decisions keep an empty analyst, shown as UNKNOWN_ANALYST.
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(analyst_decisions)")}
+        if "analyst" not in columns:
+            connection.execute(
+                "ALTER TABLE analyst_decisions ADD COLUMN analyst TEXT NOT NULL DEFAULT ''"
+            )
+        connection.execute(  # one row per review: the document as JSON text
+            "CREATE TABLE IF NOT EXISTS reviews ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "row_id INTEGER NOT NULL, "
+            "review TEXT NOT NULL)"
         )
         return connection
 
     def latest_decision(self, row_id: int) -> AnalystDecision | None:
         with closing(self._connect()) as connection, connection:
             row = connection.execute(
-                "SELECT row_id, decision, note, recorded_at FROM analyst_decisions "
+                "SELECT row_id, decision, note, recorded_at, analyst FROM analyst_decisions "
                 "WHERE row_id = ? ORDER BY id DESC LIMIT 1",  # the newest row is the current one
                 (row_id,),
             ).fetchone()
@@ -236,12 +272,43 @@ class ParquetStore:
             ).fetchall()
         return {int(row_id): decision for row_id, decision in rows}
 
+    def analyst_labels(self) -> tuple[str, ...]:
+        return self._analyst_labels
+
+    def decision_history(self) -> list[AnalystDecision]:
+        with closing(self._connect()) as connection, connection:
+            rows = connection.execute(
+                "SELECT row_id, decision, note, recorded_at, analyst FROM analyst_decisions "
+                "ORDER BY id"  # the order they were saved in, as MongoStore orders by seq
+            ).fetchall()
+        return [AnalystDecision(*row) for row in rows]
+
     def add_decision(self, decision: AnalystDecision) -> None:
         with closing(self._connect()) as connection, connection:
             connection.execute(
-                "INSERT INTO analyst_decisions (row_id, decision, note, recorded_at) "
-                "VALUES (?, ?, ?, ?)",
-                (decision.row_id, decision.decision, decision.note, decision.recorded_at),
+                "INSERT INTO analyst_decisions (row_id, decision, note, recorded_at, analyst) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    decision.row_id,
+                    decision.decision,
+                    decision.note,
+                    decision.recorded_at,
+                    decision.analyst,
+                ),
+            )
+
+    def latest_review(self, row_id: int) -> Review | None:
+        with closing(self._connect()) as connection, connection:
+            row = connection.execute(
+                "SELECT review FROM reviews WHERE row_id = ? ORDER BY id DESC LIMIT 1", (row_id,)
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def add_review(self, review: Mapping[str, Any]) -> None:
+        text = json.dumps(review, ensure_ascii=False)  # fails before writing if not JSON-ready
+        with closing(self._connect()) as connection, connection:
+            connection.execute(
+                "INSERT INTO reviews (row_id, review) VALUES (?, ?)", (_row_id(review), text)
             )
 
 
@@ -266,7 +333,7 @@ def from_mongo(document: Mapping[str, Any]) -> Transaction:
 
 
 class MongoStore:
-    """Transactions and decisions in MongoDB, one document each, in the database "clear".
+    """Transactions, decisions and reviews in MongoDB, one document each, in the database "clear".
     scripts/load_transactions.py fills the transactions once; the app only reads them.
 
     Reads and single-document writes that fail on a network error are retried once by the
@@ -276,9 +343,11 @@ class MongoStore:
     def __init__(self, uri: str, database: str = DATABASE) -> None:
         # One client per store: it pools connections. 5 s to find the server, not the default 30.
         self.client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=5000)
+        self.users = self.client[database]["users"]
         self.transactions = self.client[database]["transactions"]
         self.decisions = self.client[database]["analyst_decisions"]
-        self.counters = self.client[database]["counters"]  # the next decision number, kept apart
+        self.reviews = self.client[database]["reviews"]
+        self.counters = self.client[database]["counters"]  # the next numbers, kept apart
 
     def alert_transaction(self, row_id: int, alert: Mapping[str, Any]) -> Transaction:
         document = self.transactions.find_one({"row_id": row_id}, {"_id": 0})
@@ -316,6 +385,8 @@ class MongoStore:
         return [from_mongo(document) for document in documents[:limit]], len(documents) > limit
 
     def latest_decision(self, row_id: int) -> AnalystDecision | None:
+        # A decision saved before analysts were recorded has no analyst field: the dataclass
+        # default (empty) fills it. New decisions store it, as add_decision saves every field.
         document = self.decisions.find_one(
             {"row_id": row_id}, {"_id": 0, "seq": 0}, sort=[("seq", -1)]
         )
@@ -331,15 +402,45 @@ class MongoStore:
             for document in self.decisions.aggregate(newest_first)
         }
 
+    def analyst_labels(self) -> tuple[str, ...]:
+        # Include inactive analysts so their past decisions remain visible.
+        labels = self.users.distinct("analyst_label")
+        return tuple(sorted(label for label in labels if isinstance(label, str) and label.strip()))
+
+    def decision_history(self) -> list[AnalystDecision]:
+        documents = self.decisions.find({}, {"_id": 0, "seq": 0}).sort("seq", 1)
+        return [AnalystDecision(**document) for document in documents]
+
     def add_decision(self, decision: AnalystDecision) -> None:
         # A counter, not the time: two decisions in the same second still have an order.
+        self.decisions.insert_one({"seq": self._next("analyst_decisions"), **asdict(decision)})
+
+    def latest_review(self, row_id: int) -> Review | None:
+        return self.reviews.find_one({"row_id": row_id}, {"_id": 0, "seq": 0}, sort=[("seq", -1)])
+
+    def add_review(self, review: Mapping[str, Any]) -> None:
+        # Reviews are rare (each costs many model calls), so making sure of the index here is
+        # cheap; it does nothing once the index exists.
+        row_id = _row_id(review)  # refuse a bad review before it uses up a number
+        self.reviews.create_index([("row_id", 1), ("seq", -1)])
+        # A new dict: insert_one would add "_id" to the caller's document.
+        self.reviews.insert_one({"seq": self._next("reviews"), **review, "row_id": row_id})
+
+    def _next(self, name: str) -> int:
         counter = self.counters.find_one_and_update(
-            {"_id": "analyst_decisions"},
+            {"_id": name},
             {"$inc": {"next": 1}},
-            upsert=True,  # the first decision ever creates the counter
+            upsert=True,  # the first document ever creates the counter
             return_document=ReturnDocument.AFTER,
         )
-        self.decisions.insert_one({"seq": counter["next"], **asdict(decision)})
+        return counter["next"]
+
+
+def _row_id(review: Mapping[str, Any]) -> int:
+    row_id = review.get("row_id")
+    if isinstance(row_id, bool) or not isinstance(row_id, int):
+        raise TypeError("A review needs an integer row_id.")
+    return row_id
 
 
 def _datetime(value) -> datetime:

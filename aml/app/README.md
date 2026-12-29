@@ -1,6 +1,6 @@
 # CLEAR chat application
 
-Run the app from the repository root:
+Configure [analyst sign-in](../../README.md#analyst-sign-in) first. Then run from the repository root:
 
 ```bash
 uv run streamlit run aml/app/main.py

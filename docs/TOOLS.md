@@ -4,7 +4,7 @@ The chat assistant can call the following application tools. Tool arguments are
 validated before the tool runs, and a tool failure is returned to the assistant
 as an error result.
 
-Transactions and analyst decisions are read and written through the store
+Transactions, analyst decisions and completed reviews are read and written through the store
 (`agents/store.py`): MongoDB Atlas when `MONGODB_URI` is set, local files
 otherwise. The app creates one store per browser tab and gives every tool that
 store, so the tools do not know which one is in use. See
@@ -41,7 +41,8 @@ read from the store.
     `reference`, `description` and `truncated`. Regulation passages are cut to
     600 characters (`truncated: true`); `search_regulations` returns full text.
   - `current_decision`: the analyst's latest decision, or `null`.
-  - `review_available`: whether a review of this alert is already saved.
+  - `review_available`: whether a completed review of this alert is saved in the
+    store (`get_review` reads it).
 - **Failures**
   - Returns an error if the row is missing, is not an eligible model alert,
     required local data is unavailable, or the store cannot be reached.
@@ -49,53 +50,81 @@ read from the store.
   - No model calls. With `MONGODB_URI` set, it reads the transactions and the
     current decision from MongoDB Atlas.
 - **Saved results**
-  - The built case is kept in memory like reviews (up to 32 alerts, until the
-    app restarts). Failures are not saved.
+  - The built case is kept in memory (up to 32 alerts, until the app
+    restarts). Failures are not saved.
 - **Retries**
   - The MongoDB driver retries a failed read once; see
     [Failures and retries](#failures-and-retries).
 
 ## `review_alert`
 
-Runs the existing mediated review for one model alert by calling
-`agents.service.review_alert()`.
+Runs the full review of one model alert by calling `agents.service.review_alert()`:
+independent prosecution and defense reports, a two-round debate (defense reply,
+prosecution rebuttal and, if points are still open, a final defense response)
+and the mediator's assessment. A completed review is saved in the store.
 
 - **Parameters**
   - `row_id` (integer, required): the prepared transaction row to review.
 - **Returns**
-  - Alert ID, model score and reasons, prosecution and defense findings, the
-    defense reply, and mediator assessments with evidence IDs and open questions.
-  - `mediation_open_questions` (questions for the whole case) and
-    `mediation_summary` (the mediator's short case summary).
-  - `review_complete`, `stop_reason`, `failed_stage`, `rounds_completed` and
-    `incomplete_note`: whether the review reached a mediator assessment and, if
-    not, where it stopped.
+  - One review document: `row_id`, `alert_id`, `reviewed_at` (UTC), `provider`,
+    `model`, `complete`, `rounds_completed`, `stop_reason`, `failed_stage`, model
+    `score` and `model_reasons`, the `prosecution` and `defense` findings, the
+    debate turns `defense_reply`, `prosecution_rebuttal` and `defense_response`
+    (an empty list for a turn that did not happen), the `mediation`
+    assessments (each with a `debate` line written by code from the recorded
+    positions), `mediation_open_questions` (questions for the whole case),
+    `mediation_summary` (the mediator's short case summary), and
+    `cited_evidence`: every evidence item any turn cites.
+  - `from_saved_review`: `true` when the review comes from the store.
+  - `warning`, only when the review is incomplete or could not be saved.
+- **Complete and incomplete reviews**
+  - A review is complete when the debate ended with `max_rounds_reached` or
+    `no_pending_objections` and the mediator assessed it.
+  - If a debate turn fails, or the mediator fails twice, the result has
+    `complete: false`, names the `failed_stage`, keeps only the turns that
+    passed validation, has no mediation, and is not saved.
 - **Failures**
   - Returns an error if the row is missing, is not an eligible model alert,
     required local data is unavailable, the store cannot be reached, or a
-    model request fails while the case is prepared or the reports are written.
-  - If a debate turn or the mediator fails twice, the tool does not return an
-    error: it returns the valid reports and turns with `review_complete: false`,
-    an empty `mediation` and an `incomplete_note`, so the agent can tell the
-    analyst that the review is incomplete.
+    model request fails before the debate.
+  - If a complete review cannot be saved, it is still returned, with a
+    `warning`: the model calls are not thrown away.
 - **External calls**
-  - A mediated review can make up to 24 model calls (20, plus one repeat of
-    each debate turn and of the mediator if its answer is rejected), in
-    addition to the chat request. Live reviews have used 14 to 16. The
-    application asks the user to agree to the provider-data notice before
-    enabling chat.
+  - A new review can make up to 18 model calls, in addition to the chat
+    request, and more if a rejected debate turn or mediator answer is asked
+    again. The application asks the user to agree to the provider-data
+    notice before enabling chat. A saved review makes none.
 - **Saved reviews**
-  - A successful review is kept in memory, and asking for the same alert again
-    returns it with `from_cache: true` and no model calls. Up to 32 alerts are
-    kept, shared by all conversations, until the app restarts. A failed or
-    incomplete review (`review_complete: false`) is not saved, so asking again
-    runs it again.
+  - Saved in the store (`reviews` in MongoDB, or the local SQLite file), so
+    they are shared by every tab and survive a restart. A saved review is never
+    edited; the newest one is current, and it is reused even if the model in
+    `.env` changes later.
 - **Retries**
   - The tool is not automatically retried. Inside the review, each debate turn
-    and the mediator are asked once more, with the same prompt, if the answer is
-    rejected or the call fails. The provider SDK retries temporary network
-    errors itself. Repeating a failed review can make more provider
-    calls and incur additional cost.
+    and the mediator are asked once more if the answer is rejected or the call
+    fails; the mediator's second attempt is told why its first answer was
+    rejected. The provider SDK retries temporary network errors itself. Repeating a failed or incomplete review makes new
+    provider calls and incurs additional cost.
+
+## `get_review`
+
+Reads the saved review of one alert, so the assistant can answer follow-up
+questions ("why did the mediator find this not supported?") without running
+the review again. It never starts a review.
+
+- **Parameters**
+  - `row_id` (integer, required): the alert.
+- **Returns**
+  - `status: "found"` and `review`: the document `review_alert` saved (see above).
+  - `status: "not_reviewed"` and a `message` when the alert has no saved review;
+    the assistant should ask the analyst before running `review_alert`.
+- **Failures**
+  - Returns an error if `row_id` is not an integer or the store cannot be reached.
+- **External calls**
+  - No model calls. With `MONGODB_URI` set, one read from MongoDB Atlas.
+- **Retries**
+  - The MongoDB driver retries a failed read once; see
+    [Failures and retries](#failures-and-retries).
 
 ## `search_regulations`
 
@@ -135,9 +164,13 @@ states a decision; the agents never decide.
   - `note` (string, optional, up to 2000 characters): the analyst's reason.
   - `confirm_change` (boolean, optional, default `false`): must be `true` to
     replace a decision the alert already has.
+  - There is no analyst parameter. The decision is saved under the analyst
+    signed in to the app (`aml/app/auth.py`), so the model cannot record a
+    decision under someone else's name; an `analyst` argument is ignored.
 - **Returns**
-  - `status: "recorded"`, the saved `decision` (with a UTC `recorded_at` time)
-    and the `previous_decision`, if any.
+  - `status: "recorded"`, the saved `decision` (with a UTC `recorded_at` time
+    and the `analyst` who made it) and the `previous_decision`, if any.
+    Decisions saved before analysts were recorded have an empty `analyst`.
   - `status: "confirmation_required"` and the `current_decision` when the
     alert already has a decision and `confirm_change` is not `true`. Nothing
     is saved; the assistant must ask the analyst before calling again.
@@ -149,8 +182,8 @@ states a decision; the agents never decide.
     `DECISIONS_DB_PATH` to change it. Either way, decisions are appended,
     never edited or deleted, so earlier decisions remain as an audit trail.
 - **Failures**
-  - Returns an error if an argument is invalid or the database cannot be read
-    or written.
+  - Returns an error if an argument is invalid, no analyst is signed in, or
+    the database cannot be read or written. Nothing is saved in any of these.
 - **External calls**
   - MongoDB Atlas, when `MONGODB_URI` is set. No model calls.
 - **Retries**

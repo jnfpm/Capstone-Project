@@ -1,0 +1,68 @@
+<div id="clear-about">
+  <section id="share-feedback" data-recipient="{{recipient}}">
+    <div class="feedback-header">
+      <h1>Share feedback</h1>
+      <span class="recipient">{{recipient}}</span>
+    </div>
+    <fieldset>
+      <legend>Feedback type</legend>
+      <label>
+        <input type="radio" name="clear-topic" checked value="Report an issue"
+          data-hint="What happened, and what did you expect instead?">
+        <span class="issue">Report an issue</span>
+      </label>
+      <label>
+        <input type="radio" name="clear-topic" value="Suggestion"
+          data-hint="What would you like to see improved?">
+        <span class="suggestion">Suggestion</span>
+      </label>
+      <label>
+        <input type="radio" name="clear-topic" value="Other"
+          data-hint="What would you like to share with our team?">
+        <span class="other">Other</span>
+      </label>
+    </fieldset>
+    <div class="message-label">
+      <label for="clear-message">Your message</label>
+      <small id="clear-count">0 / 1000</small>
+    </div>
+    <textarea id="clear-message" required maxlength="1000" rows="6"
+      aria-describedby="privacy clear-count"></textarea>
+    <div class="actions">
+      <p id="privacy">Do not include account details or confidential information.</p>
+      <button type="button">Open email draft</button>
+    </div>
+  </section>
+</div>
+<script>
+(() => {
+    const root = document.getElementById("clear-about");
+    const panel = root.querySelector("#share-feedback");
+    const message = panel.querySelector("textarea");
+    const topic = () => panel.querySelector("input:checked");
+    // Streamlit replaces the form on navigation. Keep one draft in this tab's memory.
+    const id = "{{draft_id}}";
+    if (window.clearFeedback?.id !== id) window.clearFeedback = {id, text: ""};
+    const draft = window.clearFeedback;
+    message.value = draft.text;
+    for (const radio of panel.querySelectorAll("input")) {
+        if (radio.value === draft.topic) radio.checked = true;
+    }
+    function updateDraft() {
+        draft.topic = topic().value;
+        draft.text = message.value;
+        message.placeholder = topic().dataset.hint;
+        panel.querySelector("#clear-count").textContent = message.value.length + " / " + message.maxLength;
+        message.setCustomValidity(message.value.trim() ? "" : "Please enter a message.");
+    }
+    panel.querySelector("fieldset").onchange = updateDraft;
+    message.oninput = updateDraft;
+    updateDraft();
+    panel.querySelector("button").onclick = () => {
+        if (!message.reportValidity()) return;
+        const subject = "CLEAR feedback - " + topic().value;
+        window.location.href = "mailto:" + panel.dataset.recipient + "?subject=" +
+            encodeURIComponent(subject) + "&body=" + encodeURIComponent(message.value.trim());
+    };
+})();
+</script>
