@@ -48,12 +48,16 @@ read from the store.
   - `row_id` (integer, required): the prepared transaction row.
 - **Returns**
   - `alert_id`, `timestamp`, model `score` and `model_reasons`.
+  - `reason_definitions`: a plain-language definition of each feature named in
+    `model_reasons` (`agents/feature_definitions.py`, which follows the data
+    dictionary in `aml/pipeline/02_PREPROCESSING.py`).
   - `evidence`: each fact the agents would receive, with `id`, `source`,
     `reference`, `description` and `truncated`. Regulation passages are cut to
     600 characters (`truncated: true`); `search_regulations` returns full text.
   - `current_decision`: the analyst's latest decision, or `null`.
-  - `review_available`: whether a completed review of this alert is saved in the
-    store (`get_review` reads it).
+  - `saved_review`: whether a completed review of this alert is saved in the
+    store (`get_review` reads it). `false` only means none is saved yet:
+    `review_alert` can still run one.
 - **Failures**
   - Returns an error if the row is missing, is not an eligible model alert,
     required local data is unavailable, or the store cannot be reached.
@@ -181,6 +185,8 @@ keeps that analyst's decisions only.
   - `decisions`: newest first, each alert once, with `row_id`, the analyst's
     latest `decision` on it, its `note`, `recorded_at` (UTC), and
     `is_current`: `false` when a later decision, by anyone, replaced it.
+    `replaced_by`: who replaced it, with which decision and when (`analyst`,
+    `decision`, `recorded_at`); `null` while it is current.
   - It lists saved decisions only, not alerts where a review was run.
 - **Failures**
   - Returns an error if no analyst is signed in, `limit` is invalid, or the

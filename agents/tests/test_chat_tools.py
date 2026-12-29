@@ -155,8 +155,9 @@ class AlertDetailsToolTests(_TempDecisionStore):
         build.assert_called_once_with(11, store=self.store)  # The second call reuses the built case.
         self.assertEqual(result["score"], 0.9)
         self.assertEqual(result["model_reasons"], ["cross_border=1"])
+        self.assertEqual(list(result["reason_definitions"]), ["cross_border"])
         self.assertIsNone(result["current_decision"])
-        self.assertFalse(result["review_available"])
+        self.assertFalse(result["saved_review"])
         passage = result["evidence"][1]
         self.assertTrue(passage["truncated"])
         self.assertEqual(len(passage["description"]), chat_tools.MAX_PASSAGE_PREVIEW)
@@ -314,8 +315,8 @@ class GetReviewToolTests(_TempDecisionStore):
                 execute_tool("review_alert", {"row_id": 11}, self.tools)
             after = execute_tool("get_alert_details", {"row_id": 11}, self.tools)
 
-        self.assertFalse(before["review_available"])
-        self.assertTrue(after["review_available"])
+        self.assertFalse(before["saved_review"])
+        self.assertTrue(after["saved_review"])
 
     def test_invalid_row_id_returns_an_error_result(self):
         for row_id in ("11", True, None):
@@ -497,6 +498,13 @@ class ListMyDecisionsToolTests(_TempDecisionStore):
         self.assertEqual([item["row_id"] for item in result["decisions"]], [12, 11])
         current = {item["row_id"]: item["is_current"] for item in result["decisions"]}
         self.assertEqual(current, {12: False, 11: True})
+        replaced = {item["row_id"]: item["replaced_by"] for item in result["decisions"]}
+        self.assertIsNone(replaced[11])
+        self.assertEqual(
+            {key: replaced[12][key] for key in ("analyst", "decision")},
+            {"analyst": "Sam", "decision": "dismiss"},
+        )
+        self.assertTrue(replaced[12]["recorded_at"])
 
     def test_limit_shortens_the_list_but_not_the_total(self):
         for row_id in (11, 12, 13):

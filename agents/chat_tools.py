@@ -21,6 +21,7 @@ from agents.decisions import (
     latest_decision,
     record_decision,
 )
+from agents.feature_definitions import reason_definitions
 from agents.regulation_retriever import retrieve_regulations
 from agents.store import STORE_ERRORS, Store
 
@@ -197,9 +198,13 @@ def _get_alert_details(store: Store, arguments: dict[str, object]) -> dict[str, 
         "timestamp": case.timestamp.isoformat(),
         "score": case.score,
         "model_reasons": list(case.reasons),
+        # What each feature named in model_reasons means (agents/feature_definitions.py).
+        "reason_definitions": reason_definitions(case.reasons),
         "evidence": evidence,
         "current_decision": asdict(current) if current else None,
-        "review_available": saved_review is not None,
+        # True when a completed prosecution/defense review is saved; get_review returns it.
+        # False only means none is saved: review_alert can still run one.
+        "saved_review": saved_review is not None,
     }
 
 
@@ -415,6 +420,16 @@ def _list_my_decisions(
                 "recorded_at": item.recorded_at,
                 # False when a later decision, by anyone, replaced this analyst's decision.
                 "is_current": newest_on_alert[item.row_id] is item,
+                # Who replaced it, with what and when; None while it is still current.
+                "replaced_by": (
+                    None
+                    if newest_on_alert[item.row_id] is item
+                    else {
+                        "analyst": newest_on_alert[item.row_id].analyst,
+                        "decision": newest_on_alert[item.row_id].decision,
+                        "recorded_at": newest_on_alert[item.row_id].recorded_at,
+                    }
+                ),
             }
             for item in newest_first[:limit]
         ],
@@ -507,10 +522,13 @@ def make_chat_tools(
         ChatTool(
             name="get_alert_details",
             description=(
-                "Show one alert's model score, the model's reasons, the alert transaction, related "
+                "Show one alert's model score, the model's reasons with a definition of each "
+                "feature they name (reason_definitions), the alert transaction, related "
                 "transactions from the previous 48 hours, matched regulation excerpts, and the "
-                "analyst's current decision. Makes no model calls: use it before review_alert "
-                "to answer questions about what an alert contains."
+                "analyst's current decision. saved_review is true when a completed review is "
+                "saved (read it with get_review); false only means none is saved yet. Makes no "
+                "model calls: use it before review_alert to answer questions about what an "
+                "alert contains."
             ),
             parameters={
                 "type": "object",
@@ -583,7 +601,8 @@ def make_chat_tools(
             description=(
                 "List the alerts the signed-in analyst has made a decision on (escalate, "
                 "dismiss or needs_more_info), newest first: each alert once, with their latest "
-                "decision on it and whether it is still the alert's current decision. "
+                "decision on it and whether it is still the alert's current decision; when it is "
+                "not, replaced_by says who replaced it, with which decision and when. "
                 "total_alerts counts all of them, even beyond limit. Reads saved decisions "
                 "only; it does not show which alerts had a prosecution/defense review run."
             ),
