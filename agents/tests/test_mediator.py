@@ -448,7 +448,7 @@ class MediatorTests(unittest.TestCase):
                     validate_mediation(
                         bad, self.prosecution, self.defense, self.reply, self.evidence
                     )
-                debate, result, create_resolution = self._mediate(bad, self.resolution)
+                _, result, create_resolution = self._mediate(bad, self.resolution)
                 self.assertEqual(create_resolution.call_count, 2)
                 self.assertIs(result.mediation, self.resolution)
 

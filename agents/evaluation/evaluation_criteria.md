@@ -455,6 +455,41 @@ python -B agents/evaluation/run_mediator_probe.py --live                 # all t
 - The cases and expected outcomes were written by the team after seeing the
   real alerts. They test known failure types, not unknown ones.
 
+Every live run of the set, by hand and outside pytest. The model was checked
+in each Langfuse trace.
+
+| Run | Date (2026) | Model | Mediator version | Cases | Result | File |
+|---|---|---|---|---|---|---|
+| Planted errors, 1st | 28 Dec 15:27 | `claude-opus-5-5` | P1–P10 (frozen) | case 1 (5 findings) | 5/5 | `mediator_runs/probe_01_v1.txt` |
+| Planted errors, 2nd | 28 Dec 16:20 | `claude-opus-5-5` | with P11 | case 1 (5 findings) | 5/5 | `mediator_runs/probe_01_v3.txt` |
+| Full set, set 1 | 28 Dec 17:56 | `claude-opus-5-5` | with P12 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v1.txt` |
+| Full set, set 2 | 28 Dec 23:49 | `claude-opus-5-5` | with P13 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v2.txt` |
+
+The summary length check came after set 2. It rejects only summaries of the
+wrong length, so it does not change the finding outcomes.
+
+### Mediator failure types found in traces
+
+All 29 recorded runs were read in full (24 on real alerts, 5 on the fictional
+cases). Each failure was put in one named type. The count is the number of
+runs where the type appeared.
+
+| Failure type | Runs | Where | Fix | In code? |
+|---|---|---|---|---|
+| Debate positions misreported (Defense silence not stated; "maintained" or "withdrawn" for no reply or a revise) | 6 | 3519372 v3, the 2 planted-error runs, 3519372 v4, 3391195 v1, 4831090 v1 | P11, P12, then `debate_record` (P13) | Yes |
+| Debate stopped before the Mediator (a skipped point or an unknown citation rejected) | 4 (+1 with no trace) | 3254461 v2–v5 (v1 cause unknown) | Debate continues with the gaps listed; each turn retries once | Yes |
+| Case summary of the wrong length (5 sentences, or "x") | 4 | 3271585 v1, 4208632 v1, a planted-error run, 3519372 v5 | `validate_mediation` rejects it and the Mediator retries | Yes |
+| Repeated open questions; a recommendation scored `supported` | 2 | 3519372 v2, 3254461 v6 | Case-level open questions and summary (P8, P9) | Partly |
+| Internal evidence codes in the text ("E158") | 1 | 3519372 v1 | P1 | No |
+| Partial totals presented as complete (truncated history) | 1 | 3519372 v1 | P2 | No |
+| Payment direction stated without citing both accounts | 1 | 3519372 v2 | P3 | No |
+
+The three largest types (14 of 19 failures) are now fixed in code and cannot
+recur. The four smaller ones are fixed in the prompt only and each appeared
+once or twice, so new runs are still checked for them. Three runs stopped on
+API limits (credit, then the workspace spend limit). They are reported apart
+as not graded and are not counted above.
+
 ### Limits of these scores
 
 - These criteria were written after the two test alerts (4208632, 4831090)
