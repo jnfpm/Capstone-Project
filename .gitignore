@@ -12,6 +12,12 @@ __pycache__/
 
 # PDFs
 *.pdf
+!docs/proposals/CapstoneProjectProposal.pdf
+!docs/proposals/Capstone_Handbook.pdf
+!docs/AGENT_PROJECT_STATUS.pdf
 
 # macOS Finder
 .DS_Store
+
+# Temporary files and local backups
+/tmp/

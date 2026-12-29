@@ -2,28 +2,30 @@
 
 ## Layers
 
-Each layer calls only the one below it. Only the bottom layer knows where data is kept, and
-only `agents/config.py` reads the environment.
+The Streamlit entry point is `app/main.py`. The app uses `app/auth.py` to check
+credentials against MongoDB before it creates the analyst's store and tools.
+The store handles transaction history, decisions and saved reviews. Local Parquet
+and SQLite files support offline workflows. Signing in still requires MongoDB.
 
-```
-aml/app/main.py            Streamlit page: chat, one store and one tool list per browser tab
-        |
-agents/chat_agent.py       chat loop with an allowlisted set of tools
-agents/chat_tools.py       list_alerts, get_alert_details, review_alert, get_review,
-        |                  search_regulations, record_analyst_decision; turn failures into
-        |                  error results
-agents/service.py          score the alert's day, collect its evidence, build the case
-        |                  (case_data, case_context, regulation_retriever)
-agents/orchestrator.py     prosecution, defense and mediator, with read-only
-        |                  investigation_tools and validated evidence citations (contracts, llm)
-agents/store.py            the only code that reads or writes transactions, decisions and
-        |                  reviews
-        |
-MongoDB Atlas (MONGODB_URI set)   or   local Parquet + SQLite (MONGODB_URI empty)
-```
+| Component | Responsibility |
+| --- | --- |
+| `app/pages/` | Alerts, case details, dashboards and the Assistant interface |
+| `clear/agents/chat_agent.py` | Conversation loop and tool selection |
+| `clear/tools/chat_tools.py` | Alert search, regulatory search, reviews and analyst decisions |
+| `clear/service.py` | Load the saved scorer, score an alert's day and build its case |
+| `clear/orchestrator.py` | Coordinate Prosecution, Defense and Mediator in `clear/agents/` |
+| `clear/tools/investigation_tools.py` | Read-only access to case evidence and legal passages |
+| `clear/store.py` | Read transaction data and persist decisions and completed reviews |
+| `clear/evaluation/` | Evaluate the agents and regulatory retrieval |
+| `modelling/pipeline/` | Explore data, build features and train the scorer using `modelling/src/` |
+| `scripts/` | Prepare runtime data, load transactions, manage users and review individual alerts |
 
-`agents/decisions.py` holds the rules for a decision (allowed values, note length, UTC time);
-the store only keeps it. `agents/tracing.py` sends traces to Langfuse when its keys are set.
+The app reads saved predictions from `modelling/models/test_scores.parquet`.
+The service loads `modelling/models/txn_scorer.joblib` and uses `modelling/runtime_data/`
+to score transactions. Keep the saved model, predictions and exported files in sync.
+
+`clear/decisions.py` holds the rules for a decision (allowed values, note length, UTC time);
+the store only keeps it. `clear/tracing.py` sends traces to Langfuse when its keys are set.
 
 ## The store
 
@@ -49,14 +51,14 @@ Two classes implement it, and `make_store()` picks one from `config.MONGODB_URI`
   names, so callers see the same rows from either store. Decisions are ordered by a counter
   document (`counters`), not by time, so two decisions in the same second keep their order;
   reviews use their own counter the same way.
-- **`ParquetStore`**: the subsample files under `aml/data/processed/sample/group/`, queried with
+- **`ParquetStore`**: the subsample files under `modelling/data/processed/sample/group/`, queried with
   DuckDB without loading them whole, and a SQLite file for decisions and reviews (the review
   document is kept as JSON text). Used without
   `MONGODB_URI` and by the tests.
 
 Both break ties between transfers at the same second in the same order (accounts, then amounts,
 format and currencies), so a history cut at 20 rows is the same from either store.
-`agents/tests/test_store_mongo.py` checks this against a real database.
+`clear/tests/test_store_mongo.py` checks this against a real database.
 
 Indexes in Atlas: `(acct_from, timestamp desc)` and `(acct_to, timestamp desc)` serve the
 history query, which asks for either account on either side within a time window; `row_id`
@@ -67,7 +69,7 @@ an alert's newest decision, and in `reviews` its newest review. The review index
 ## Saved reviews
 
 A review makes up to 18 model calls: two independent reports, a two-round debate and the
-mediator. `review_alert` (`agents/chat_tools.py`) turns each review into one document with the
+mediator. `review_alert` (`clear/tools/chat_tools.py`) turns each review into one document with the
 reports, every debate turn, the mediator's assessment, the evidence they cite, and when, with
 which provider and model, and how the debate ended. A review is **complete** only when the
 debate ended in one of its two successful ways (`max_rounds_reached`, `no_pending_objections`)
@@ -90,13 +92,13 @@ assistant read by `row_id`.
 ## Why MongoDB
 
 Streamlit Community Cloud runs the app from the git repository on a disk that is reset on every
-deploy and reboot. The transaction files (`aml/data/`, hundreds of MB) are not in git, and
+deploy and reboot. The transaction files (`modelling/data/`, hundreds of MB) are not in git, and
 decisions written to a local file would be lost. Atlas keeps both outside the server. A
 document per transfer fits the data: the history lookup is a filtered, sorted read by account
 and time, which two compound indexes answer without scanning.
 
 What the app needs to score an alert's day is small and does not change while it runs, so it is
-committed in `aml/serving/` (43 MB, without labels) instead of being stored in Atlas.
+committed in `modelling/runtime_data/` (43 MB, without labels) instead of being stored in Atlas.
 
 ## Trade-offs
 
@@ -115,7 +117,7 @@ committed in `aml/serving/` (43 MB, without labels) instead of being stored in A
   are written at run time.
 - **Reviews are reused, not refreshed.** Reusing the saved review saves the model calls and
   keeps one answer per alert, but a review stays as the model and prompts of its day wrote it.
-  Measuring whether new prompts do better is the evaluation set's job (`agents/evaluation/`).
+  Measuring whether new prompts do better is the evaluation set's job (`clear/evaluation/`).
 
 ## Failures
 

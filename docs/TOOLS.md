@@ -5,17 +5,17 @@ validated before the tool runs, and a tool failure is returned to the assistant
 as an error result.
 
 Transactions, analyst decisions and completed reviews are read and written through the store
-(`agents/store.py`): MongoDB Atlas when `MONGODB_URI` is set, local files
+(`clear/store.py`): MongoDB Atlas when `MONGODB_URI` is set, local files
 otherwise. The app creates one store per browser tab and gives every tool that
 store, so the tools do not know which one is in use. See
 [Failures and retries](#failures-and-retries) and `docs/ARCHITECTURE.md`.
 
 ## `list_alerts`
 
-Lists eligible alerts from `aml/serving/alerts.parquet`, which
-`scripts/export_serving_files.py` copies from the saved test scores with only
+Lists eligible alerts from `modelling/runtime_data/alerts.parquet`, which
+`scripts/export_runtime_data.py` copies from the saved test scores with only
 `row_id`, timestamp and score: the file holds no ground-truth label. Each
-alert's amount in USD comes from `aml/serving/test_meta.parquet`, matched by
+alert's amount in USD comes from `modelling/runtime_data/test_meta.parquet`, matched by
 `row_id`. It does not call a language model or the store.
 
 - **Parameters**
@@ -39,8 +39,8 @@ alert's amount in USD comes from `aml/serving/test_meta.parquet`, matched by
 ## `get_alert_details`
 
 Shows what one alert contains without running the prosecution/defense review.
-It calls `agents.service.build_alert_case()`, which scores the alert's day with
-the saved model and the files in `aml/serving/`, and collects the alert's
+It calls `clear.service.build_alert_case()`, which scores the alert's day with
+the saved model and the files in `modelling/runtime_data/`, and collects the alert's
 evidence: its own transaction and up to 20 transfers from the prior 48 hours,
 read from the store.
 
@@ -49,8 +49,8 @@ read from the store.
 - **Returns**
   - `alert_id`, `timestamp`, model `score` and `model_reasons`.
   - `reason_definitions`: a plain-language definition of each feature named in
-    `model_reasons` (`agents/feature_definitions.py`, which follows the data
-    dictionary in `aml/pipeline/02_PREPROCESSING.py`).
+    `model_reasons` (`clear/feature_definitions.py`, which follows the data
+    dictionary in `modelling/pipeline/02_PREPROCESSING.py`).
   - `evidence`: each fact the agents would receive, with `id`, `source`,
     `reference`, `description` and `truncated`. Regulation passages are cut to
     600 characters (`truncated: true`); `search_regulations` returns full text.
@@ -73,7 +73,7 @@ read from the store.
 
 ## `review_alert`
 
-Runs the full review of one model alert by calling `agents.service.review_alert()`:
+Runs the full review of one model alert by calling `clear.service.review_alert()`:
 independent prosecution and defense reports, a two-round debate (defense reply,
 prosecution rebuttal and, if points are still open, a final defense response)
 and the mediator's assessment. A completed review is saved in the store.
@@ -144,7 +144,7 @@ the review again. It never starts a review.
 ## `search_regulations`
 
 Searches the local corpus of EU AML legislation and EBA guidelines saved under
-`agents/legislations/` with BM25-style keyword ranking. It does not interpret
+`clear/legislations/` with BM25-style keyword ranking. It does not interpret
 the law: results are excerpts for the analyst to check.
 
 - **Parameters**
@@ -221,7 +221,7 @@ states a decision; the agents never decide.
   - `confirm_change` (boolean, optional, default `false`): must be `true` to
     replace a decision the alert already has.
   - There is no analyst parameter. The decision is saved under the analyst
-    signed in to the app (`aml/app/auth.py`), so the model cannot record a
+    signed in to the app (`app/auth.py`), so the model cannot record a
     decision under someone else's name; an `analyst` argument is ignored.
 - **Returns**
   - `status: "recorded"`, the saved `decision` (with a UTC `recorded_at` time
@@ -285,5 +285,5 @@ so the analyst can check additional sources even when the result is cached.
   return an error result that names the problem, so the assistant or reviewer
   can report it; the page does not crash.
 - **Missing local data.** Without `MONGODB_URI` and without
-  `aml/data/processed/`, a review states that the source data is missing; it
+  `modelling/data/processed/`, a review states that the source data is missing; it
   does not treat the missing history as an empty one.
