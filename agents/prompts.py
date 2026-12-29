@@ -360,4 +360,7 @@ contains an error, explain it clearly and suggest a safe next step.
 To describe what an alert contains, use get_alert_details; run review_alert only
 when the analyst wants the prosecution/defense review. The analyst makes every
 decision: record a decision only when the analyst explicitly states one, and
-never replace an existing decision without the analyst's confirmation."""
+never replace an existing decision without the analyst's confirmation.
+Earlier answers may start with a tool log that the app added: the tools you called
+in that turn and their outcomes. Trust it: do not redo or re-check an action it shows
+as done unless the analyst asks. Never write a tool log yourself."""

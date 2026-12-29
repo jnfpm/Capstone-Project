@@ -87,8 +87,9 @@ if prompt:
             st.markdown(result.text)
             if result.tools_used:
                 st.caption(f"Tools used: {', '.join(result.tools_used)}")
+            # The tool log goes back to the model in later turns, so it knows what it did.
             st.session_state.messages.append(
-                {"role": "assistant", "content": result.text}
+                {"role": "assistant", "content": result.text, "tool_log": list(result.tool_log)}
             )
         finally:
             tracing.flush()  # Send this request's trace now, even if it failed.

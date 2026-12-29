@@ -5,11 +5,15 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from agents.chat_agent import (
+    TOOL_LOG_HEADER,
     ChatTool,
     ToolExecutionError,
     _run_anthropic_turn,
+    _run_chat_turn,
     _run_google_turn,
     execute_tool,
+    history_text,
+    tool_log_line,
 )
 
 
@@ -180,6 +184,78 @@ class ChatToolTests(unittest.TestCase):
 
         self.assertEqual(result.text, "Alert found.")
         self.assertEqual(result.tools_used, ("echo",))
+        self.assertEqual(result.tool_log, ('echo({"value": "alert"}) -> ok',))
+
+
+class ToolLogTests(unittest.TestCase):
+    def test_log_line_shows_the_call_and_its_outcome(self):
+        self.assertEqual(
+            tool_log_line("record_analyst_decision", {"row_id": 1, "decision": "escalate"},
+                          {"status": "recorded"}),
+            'record_analyst_decision({"row_id": 1, "decision": "escalate"}) -> recorded',
+        )
+        self.assertEqual(
+            tool_log_line("record_analyst_decision", {"row_id": 1}, {"error": "No database."}),
+            'record_analyst_decision({"row_id": 1}) -> error: No database.',
+        )
+        self.assertEqual(tool_log_line("list_alerts", {}, {"alerts": []}), "list_alerts({}) -> ok")
+
+    def test_long_arguments_are_cut(self):
+        line = tool_log_line("record_analyst_decision", {"note": "x" * 1000}, {"status": "recorded"})
+
+        self.assertLess(len(line), 300)
+        self.assertTrue(line.endswith("...) -> recorded"))
+
+    def test_history_puts_the_log_before_an_earlier_answer(self):
+        message = {"role": "assistant", "content": "Saved.", "tool_log": ["a({}) -> ok"]}
+
+        self.assertEqual(history_text(message), f"{TOOL_LOG_HEADER}\n- a({{}}) -> ok\n\nSaved.")
+        self.assertEqual(history_text({"role": "assistant", "content": "Hi."}), "Hi.")
+        self.assertEqual(history_text({"role": "user", "content": "Hi.", "tool_log": ["x"]}), "Hi.")
+
+    def test_anthropic_turn_logs_its_tools_and_sends_earlier_logs(self):
+        from anthropic.types import TextBlock, ToolUseBlock
+
+        client = SimpleNamespace(
+            messages=SimpleNamespace(
+                create=Mock(
+                    side_effect=[
+                        SimpleNamespace(
+                            content=[ToolUseBlock(type="tool_use", id="t1", name="echo",
+                                                  input={"value": "alert"})],
+                            stop_reason="tool_use",
+                        ),
+                        SimpleNamespace(
+                            content=[TextBlock(type="text", text="Done.")], stop_reason="end_turn"
+                        ),
+                    ]
+                )
+            )
+        )
+        earlier = {"role": "assistant", "content": "Escalated.",
+                   "tool_log": ['record_analyst_decision({"row_id": 1}) -> recorded']}
+        with patch("anthropic.Anthropic", return_value=client):
+            result = _run_anthropic_turn(
+                [{"role": "user", "content": "Escalate 1"}, earlier,
+                 {"role": "user", "content": "Its amount?"}],
+                [_echo_tool()],
+                "Test assistant.",
+            )
+
+        self.assertEqual(result.tool_log, ('echo({"value": "alert"}) -> ok',))
+        sent = client.messages.create.call_args_list[0].kwargs["messages"]
+        self.assertEqual(sent[1]["content"], history_text(earlier))
+        self.assertIn("-> recorded", sent[1]["content"])
+
+    def test_a_bad_tool_log_is_rejected(self):
+        with patch("agents.chat_agent.config.API_KEY", "key"):
+            with self.assertRaises(ValueError):
+                _run_chat_turn(
+                    [{"role": "assistant", "content": "Hi.", "tool_log": "not a list"},
+                     {"role": "user", "content": "Hi."}],
+                    [],
+                    selected_alert_id=None,
+                )
 
 
 if __name__ == "__main__":

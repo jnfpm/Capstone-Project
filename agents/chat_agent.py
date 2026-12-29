@@ -5,11 +5,15 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from agents import config, tracing
 from agents.prompts import CHAT_SYSTEM_PROMPT
 
 MAX_TOOL_ROUNDS_PER_TURN = 5
+# Arguments longer than this are cut in the action log, so a long note cannot fill the history.
+MAX_LOG_ARGUMENT_CHARS = 200
+TOOL_LOG_HEADER = "[Tool log added by the app: the tools you called before this answer, and their outcomes.]"
 
 
 @dataclass(frozen=True)
@@ -24,6 +28,9 @@ class ChatTool:
 class ChatResult:
     text: str
     tools_used: tuple[str, ...]
+    # One line per tool call, such as 'record_analyst_decision({"row_id": 1}) -> recorded'.
+    # Store it with the answer: later turns send it back, so the model knows what it did.
+    tool_log: tuple[str, ...] = ()
 
 
 class ChatAgentError(RuntimeError):
@@ -70,8 +77,35 @@ def _execute_tool(
         return {"error": str(error)}
 
 
+def tool_log_line(name: str, arguments: object, result: Mapping[str, object]) -> str:
+    """One action-log line: the call and its outcome (the error, the status, or ok)."""
+    if "error" in result:
+        outcome = f"error: {result['error']}"
+    elif "status" in result:
+        outcome = str(result["status"])
+    else:
+        outcome = "ok"
+    if isinstance(arguments, Mapping):
+        shown = json.dumps(dict(arguments), ensure_ascii=False, default=str)
+    else:
+        shown = str(arguments)
+    if len(shown) > MAX_LOG_ARGUMENT_CHARS:
+        shown = shown[: MAX_LOG_ARGUMENT_CHARS - 3] + "..."
+    return f"{name}({shown}) -> {outcome}"
+
+
+def history_text(message: Mapping[str, Any]) -> str:
+    """The text sent for an earlier message. An answer with a tool log gets the log first,
+    because the tools ran before the answer was written."""
+    log = message.get("tool_log")
+    if message["role"] != "assistant" or not log:
+        return message["content"]
+    lines = "\n".join(f"- {line}" for line in log)
+    return f"{TOOL_LOG_HEADER}\n{lines}\n\n{message['content']}"
+
+
 def run_chat_turn(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     tools: Sequence[ChatTool],
     *,
     selected_alert_id: int | None = None,
@@ -88,13 +122,17 @@ def run_chat_turn(
         result = _run_chat_turn(messages, tools, selected_alert_id=selected_alert_id)
         trace.update(
             output=result.text,
-            metadata={"outcome": "answered", "tools_used": list(result.tools_used)},
+            metadata={
+                "outcome": "answered",
+                "tools_used": list(result.tools_used),
+                "tool_log": list(result.tool_log),
+            },
         )
         return result
 
 
 def _run_chat_turn(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     tools: Sequence[ChatTool],
     *,
     selected_alert_id: int | None,
@@ -108,6 +146,11 @@ def _run_chat_turn(
             message.get("content"), str
         ):
             raise ValueError("Conversation messages must have a user/assistant role and text.")
+        log = message.get("tool_log")
+        if log is not None and (
+            not isinstance(log, (list, tuple)) or not all(isinstance(line, str) for line in log)
+        ):
+            raise ValueError("A message's tool_log must be a list of text lines.")
 
     system_prompt = CHAT_SYSTEM_PROMPT
     if selected_alert_id is not None:
@@ -145,7 +188,7 @@ def run_tool_loop(
 
 
 def _run_google_turn(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     tools: Sequence[ChatTool],
     system_prompt: str,
     *,
@@ -159,7 +202,7 @@ def _run_google_turn(
     contents = [
         types.Content(
             role="model" if message["role"] == "assistant" else "user",
-            parts=[types.Part(text=message["content"])],
+            parts=[types.Part(text=history_text(message))],
         )
         for message in messages
     ]
@@ -175,6 +218,7 @@ def _run_google_turn(
         [types.Tool(function_declarations=function_declarations)] if function_declarations else None
     )
     tools_used: list[str] = []
+    tool_log: list[str] = []
 
     for tool_call_count in range(MAX_TOOL_ROUNDS_PER_TURN + 1):
         with tracing.observation(
@@ -214,7 +258,7 @@ def _run_google_turn(
             answer = response.text
             if not answer:
                 raise ChatAgentError("The Google model returned no text response.")
-            return ChatResult(answer, tuple(tools_used))
+            return ChatResult(answer, tuple(tools_used), tuple(tool_log))
         if tool_call_count == MAX_TOOL_ROUNDS_PER_TURN:
             raise ChatAgentError("The model requested another tool after the per-turn limit.")
         if content is None:
@@ -228,6 +272,7 @@ def _run_google_turn(
                 raise ChatAgentError("The Google model returned a tool call without a name.")
             result = execute_tool(function_call.name, function_call.args, tools)
             tools_used.append(function_call.name)
+            tool_log.append(tool_log_line(function_call.name, function_call.args, result))
             result_parts.append(
                 types.Part.from_function_response(name=function_call.name, response=result)
             )
@@ -237,7 +282,7 @@ def _run_google_turn(
 
 
 def _run_anthropic_turn(
-    messages: Sequence[Mapping[str, str]],
+    messages: Sequence[Mapping[str, Any]],
     tools: Sequence[ChatTool],
     system_prompt: str,
     *,
@@ -266,7 +311,7 @@ def _run_anthropic_turn(
     for message in messages:
         if message["role"] == "assistant":
             conversation.append(
-                AssistantMessageParam(role="assistant", content=message["content"])
+                AssistantMessageParam(role="assistant", content=history_text(message))
             )
         else:
             conversation.append(UserMessageParam(role="user", content=message["content"]))
@@ -275,6 +320,7 @@ def _run_anthropic_turn(
         for tool in tools
     ]
     tools_used: list[str] = []
+    tool_log: list[str] = []
 
     for tool_call_count in range(MAX_TOOL_ROUNDS_PER_TURN + 1):
         with tracing.observation(
@@ -311,7 +357,7 @@ def _run_anthropic_turn(
             )
             if not answer:
                 raise ChatAgentError("The Anthropic model returned no text response.")
-            return ChatResult(answer, tuple(tools_used))
+            return ChatResult(answer, tuple(tools_used), tuple(tool_log))
         if tool_call_count == MAX_TOOL_ROUNDS_PER_TURN:
             raise ChatAgentError("The model requested another tool after the per-turn limit.")
 
@@ -336,6 +382,7 @@ def _run_anthropic_turn(
         for tool_use in tool_uses:
             result = execute_tool(tool_use.name, tool_use.input, tools)
             tools_used.append(tool_use.name)
+            tool_log.append(tool_log_line(tool_use.name, tool_use.input, result))
             results.append(
                 ToolResultBlockParam(
                     type="tool_result",

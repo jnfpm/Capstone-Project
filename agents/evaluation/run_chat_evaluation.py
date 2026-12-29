@@ -277,7 +277,8 @@ def run_case(case: dict[str, Any], *, session_prefix: str, transactions: Store) 
                         selected_alert_id=case.get("selected_alert_id"),
                         session_id=f"{session_prefix}-{case['id']}",
                     )
-                    messages.append({"role": "assistant", "content": result.text})
+                    messages.append({"role": "assistant", "content": result.text,
+                                     "tool_log": list(result.tool_log)})
                     turns.append({"user": text, "assistant": result.text})
                     _note_saved(store, seeded, saved, len(turns))
         except (ChatAgentError, ValueError) as error:
