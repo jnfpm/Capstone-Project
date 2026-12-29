@@ -1,9 +1,9 @@
 """Run a mediated prosecution/defense review for one AML model alert.
 
 From the repository root:
-    python aml/run_agent_review.py --list-alerts
-    python aml/run_agent_review.py --row-id 123456
-    python aml/run_agent_review.py --row-id 123456 --no-mediate
+    python agents/evaluation/run_agent_review.py --list-alerts
+    python agents/evaluation/run_agent_review.py --row-id 123456
+    python agents/evaluation/run_agent_review.py --row-id 123456 --no-mediate
 
 The first command lists eligible alerts from the saved test alerts. The second
 re-scores that alert with the saved bundle, retrieves its source transactions,
@@ -22,7 +22,7 @@ from pathlib import Path
 import pandas as pd
 
 # Make the repository root importable when this file is run as a script.
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 AML_ROOT = PROJECT_ROOT / "aml"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))

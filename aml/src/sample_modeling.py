@@ -1,11 +1,17 @@
-"""Models for transaction scoring on the SUBSAMPLE (03_PREPROCESSING.ipynb outputs).
+"""Transaction scoring models for the subsample prepared by pipeline/02_PREPROCESSING.py.
 
-Used by ``04_MODELLING.ipynb``; the saved bundle is loaded by the agent layer, so
-everything that gets pickled lives here, not in the notebook.
+Inputs
+    Split feature and metadata tables plus artifacts.json from preprocessing.
 
-Data rules (EDA_HI_Small_v2, D2-D6, D10)
----------------------------------------
-* Rows: the subsample (02_subsample_split.py), self-transfers removed (03).
+Outputs
+    Fitted models, alert thresholds and reusable bundles for transaction scoring.
+
+The training script (pipeline/03_MODELLING.py) saves model bundles that the agents
+load for scoring. Keep the serialised classes here so both use the same module path.
+
+Data rules (pipeline/01_EDA.ipynb)
+----------------------------------
+* The preprocessing script removes self-transfers from the sample built by subsample_split.py.
 * ``weight`` (meta) = 1 / inclusion probability. Every metric uses it, so numbers
   estimate the full 1-10 Sept population. Fitting may or may not use it - chosen
   on validation (``WEIGHTINGS``).
@@ -46,16 +52,25 @@ from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, OneHotEncoder, StandardScaler
+from sklearn.preprocessing import (
+    FunctionTransformer,
+    KBinsDiscretizer,
+    OneHotEncoder,
+    StandardScaler,
+)
 
 SPLITS = ("train", "val", "test")
 _SK = tuple(int(x) for x in sklearn.__version__.split(".")[:2])
 _KBINS_KW = {"quantile_method": "averaged_inverted_cdf"} if _SK >= (1, 7) else {}
 
 
-# ================================================================== data
+# ==============================================================================
+# Data
+# ==============================================================================
 @dataclass
 class Data:
+    """Keep features, labels, sampling weights and metadata aligned for one split."""
+
     X: pd.DataFrame
     y: np.ndarray
     w: np.ndarray
@@ -65,16 +80,23 @@ class Data:
         return len(self.y)
 
     def subset(self, mask) -> "Data":
+        """Select the same rows in all four components and reset the frame indices."""
         m = np.asarray(mask, bool)
-        return Data(self.X[m].reset_index(drop=True), self.y[m], self.w[m], self.meta[m].reset_index(drop=True))
+        return Data(
+            self.X[m].reset_index(drop=True),
+            self.y[m],
+            self.w[m],
+            self.meta[m].reset_index(drop=True),
+        )
 
 
 def load_artifacts(pre_dir: Path) -> dict:
+    """Read the feature definitions and fitted settings exported by preprocessing."""
     return json.loads((Path(pre_dir) / "artifacts.json").read_text(encoding="utf-8"))
 
 
 def load_splits(pre_dir: Path, art: dict) -> dict:
-    """{split: Data} from 03's {split}_features / {split}_meta parquet files."""
+    """Map each split to a Data object built from its feature and metadata Parquet files."""
     pre_dir = Path(pre_dir)
     out = {}
     for s in SPLITS:
@@ -103,6 +125,7 @@ def cast_categories(X: pd.DataFrame, art: dict) -> pd.DataFrame:
 
 
 def assert_no_leak(X: pd.DataFrame, art: dict) -> None:
+    """Reject feature columns listed as identifiers or leakage risks in the artifacts."""
     bad = sorted(set(X.columns) & set(art["leak_columns"]))
     if bad:
         raise ValueError(f"leak / ID columns in X: {bad}")
@@ -114,27 +137,37 @@ def fit_mask(d: Data, warmup_h: int = 48, t_start=None) -> np.ndarray:
     reach = d.meta["reachable"].to_numpy(bool)
     if warmup_h >= 48 or t_start is None:
         return d.meta["history_complete"].to_numpy(bool) & reach
-    return (d.meta["Timestamp"] >= pd.Timestamp(t_start) + pd.Timedelta(hours=warmup_h)).to_numpy() & reach
+    return (
+        d.meta["Timestamp"] >= pd.Timestamp(t_start) + pd.Timedelta(hours=warmup_h)
+    ).to_numpy() & reach
 
 
 def eval_mask(d: Data, split: str) -> np.ndarray:
     """Rows a model is SCORED on: dated inside the split (own_date_split) and reachable."""
-    return (d.meta["own_date_split"].astype(str).to_numpy() == split) & d.meta["reachable"].to_numpy(bool)
+    return (d.meta["own_date_split"].astype(str).to_numpy() == split) & d.meta[
+        "reachable"
+    ].to_numpy(bool)
 
 
 def feature_sets(art: dict) -> dict:
+    """Build the full feature list and variants excluding format or generator features."""
     f = art["features"]
     g = art["feature_groups"]
-    return {"all": list(f),
-            "no_format": [x for x in f if x not in g["format"]],
-            "no_generator": [x for x in f if x not in g["generator"]]}
+    return {
+        "all": list(f),
+        "no_format": [x for x in f if x not in g["format"]],
+        "no_generator": [x for x in f if x not in g["generator"]],
+    }
 
 
 def weighted_ap(y, s, w) -> float:
+    """Compute average precision using transaction sampling weights."""
     return float(average_precision_score(y, s, sample_weight=w))
 
 
-# ================================================================== rule baseline
+# ==============================================================================
+# Rule baseline
+# ==============================================================================
 def single_feature_table(train: Data, val: Data, cols) -> pd.DataFrame:
     """Weighted PR-AUC of each numeric feature used alone; direction chosen on train."""
     base_tr, base_va = np.average(train.y, weights=train.w), np.average(val.y, weights=val.w)
@@ -144,14 +177,23 @@ def single_feature_table(train: Data, val: Data, cols) -> pd.DataFrame:
         up, down = weighted_ap(train.y, s_tr, train.w), weighted_ap(train.y, -s_tr, train.w)
         sign = 1 if up >= down else -1
         ap_va = weighted_ap(val.y, sign * val.X[c].to_numpy(float), val.w)
-        rows.append({"feature": c, "direction": "higher" if sign > 0 else "lower",
-                     "train_ap": max(up, down), "train_lift": max(up, down) / base_tr,
-                     "val_ap": ap_va, "val_lift": ap_va / base_va})
+        rows.append(
+            {
+                "feature": c,
+                "direction": "higher" if sign > 0 else "lower",
+                "train_ap": max(up, down),
+                "train_lift": max(up, down) / base_tr,
+                "val_ap": ap_va,
+                "val_lift": ap_va / base_va,
+            }
+        )
     return pd.DataFrame(rows).sort_values("train_ap", ascending=False).reset_index(drop=True)
 
 
 @dataclass
 class RuleModel:
+    """Rank transactions by one signed feature, using log amount to break ties when available."""
+
     feature: str
     sign: int
     features: list = field(default_factory=list)
@@ -168,14 +210,23 @@ def fit_rule(table: pd.DataFrame) -> RuleModel:
     return RuleModel(best["feature"], 1 if best["direction"] == "higher" else -1, [best["feature"]])
 
 
-# ================================================================== logistic regression
-def correlated_to_drop(X: pd.DataFrame, cols, threshold: float = 0.85, max_rows: int = 300_000,
-                       seed: int = 0) -> tuple:
+# ==============================================================================
+# Logistic regression
+# ==============================================================================
+def correlated_to_drop(
+    X: pd.DataFrame, cols, threshold: float = 0.85, max_rows: int = 300_000, seed: int = 0
+) -> tuple:
     """Greedy: from the most correlated pair down, drop the second column (Spearman on train)."""
     Xs = X[cols].sample(min(len(X), max_rows), random_state=seed)
     c = Xs.rank().corr().abs()
-    pairs = (c.where(np.triu(np.ones(c.shape, bool), 1)).stack().rename("abs_spearman").reset_index()
-             .set_axis(["a", "b", "abs_spearman"], axis=1).sort_values("abs_spearman", ascending=False))
+    pairs = (
+        c.where(np.triu(np.ones(c.shape, bool), 1))
+        .stack()
+        .rename("abs_spearman")
+        .reset_index()
+        .set_axis(["a", "b", "abs_spearman"], axis=1)
+        .sort_values("abs_spearman", ascending=False)
+    )
     drop = []
     for r in pairs[pairs.abs_spearman > threshold].itertuples():
         if r.a not in drop and r.b not in drop:
@@ -185,6 +236,8 @@ def correlated_to_drop(X: pd.DataFrame, cols, threshold: float = 0.85, max_rows:
 
 @dataclass
 class LogRegModel:
+    """Store the feature order and fitted logistic regression pipeline together."""
+
     features: list
     pipeline: Pipeline
     name: str = "logreg"
@@ -193,8 +246,16 @@ class LogRegModel:
         return self.pipeline.predict_proba(X[self.features])[:, 1]
 
 
-def fit_logreg(train: Data, features: list, art: dict, drop: list, weighting: str = "sample",
-               C: float = 1.0, seed: int = 0) -> LogRegModel:
+def fit_logreg(
+    train: Data,
+    features: list,
+    art: dict,
+    drop: list,
+    weighting: str = "sample",
+    C: float = 1.0,
+    seed: int = 0,
+) -> LogRegModel:
+    """Fit preprocessing and logistic regression using the selected features and weighting."""
     g = art["feature_groups"]
     feats = [f for f in features if f not in drop]
     counts = [f for f in feats if f in g["count"]]
@@ -202,35 +263,75 @@ def fit_logreg(train: Data, features: list, art: dict, drop: list, weighting: st
     flags = [f for f in feats if f in g["flag"]]
     amount = [f for f in feats if f in g["amount"]]
     cats = [f for f in feats if f in g["categorical"]]
-    pre = ColumnTransformer([
-        ("counts", Pipeline([("log", FunctionTransformer(np.log1p, feature_names_out="one-to-one")),
-                             ("scale", StandardScaler())]), counts),
-        ("time", StandardScaler(), times),
-        ("flags", "passthrough", flags),
-        # EDA B6b: risk by amount is not monotonic -> buckets, not a slope
-        ("amount", KBinsDiscretizer(n_bins=10, encode="onehot", strategy="quantile", **_KBINS_KW), amount),
-        ("cats", OneHotEncoder(handle_unknown="ignore", sparse_output=True), cats),
-    ], sparse_threshold=1.0)
-    pipe = Pipeline([("pre", pre), ("clf", LogisticRegression(C=C, class_weight="balanced", max_iter=3000,
-                                                              random_state=seed))])
+    pre = ColumnTransformer(
+        [
+            (
+                "counts",
+                Pipeline(
+                    [
+                        ("log", FunctionTransformer(np.log1p, feature_names_out="one-to-one")),
+                        ("scale", StandardScaler()),
+                    ]
+                ),
+                counts,
+            ),
+            ("time", StandardScaler(), times),
+            ("flags", "passthrough", flags),
+            # EDA B6b: risk by amount is not monotonic -> buckets, not a slope
+            (
+                "amount",
+                KBinsDiscretizer(n_bins=10, encode="onehot", strategy="quantile", **_KBINS_KW),
+                amount,
+            ),
+            ("cats", OneHotEncoder(handle_unknown="ignore", sparse_output=True), cats),
+        ],
+        sparse_threshold=1.0,
+    )
+    pipe = Pipeline(
+        [
+            ("pre", pre),
+            (
+                "clf",
+                LogisticRegression(C=C, class_weight="balanced", max_iter=3000, random_state=seed),
+            ),
+        ]
+    )
     w = train.w if weighting != "none" else np.ones(len(train))
     pipe.fit(train.X[feats], train.y, clf__sample_weight=w)
     return LogRegModel(feats, pipe)
 
 
 def logreg_coefficients(model: LogRegModel) -> pd.DataFrame:
+    """Rank transformed terms by absolute coefficient while preserving the sign."""
     names = model.pipeline.named_steps["pre"].get_feature_names_out()
     coef = model.pipeline.named_steps["clf"].coef_.ravel()
-    return (pd.DataFrame({"term": names, "coef": coef}).assign(a=lambda d: d.coef.abs())
-            .sort_values("a", ascending=False).drop(columns="a").reset_index(drop=True))
+    return (
+        pd.DataFrame({"term": names, "coef": coef})
+        .assign(a=lambda d: d.coef.abs())
+        .sort_values("a", ascending=False)
+        .drop(columns="a")
+        .reset_index(drop=True)
+    )
 
 
-# ================================================================== LightGBM
+# ==============================================================================
+# LightGBM
+# ==============================================================================
 LGBM_PARAMS = dict(
-    objective="binary", learning_rate=0.05, num_leaves=31, min_child_samples=20,
-    min_child_weight=1e-3, subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
-    reg_lambda=1.0, cat_smooth=20, min_data_per_group=50, max_cat_threshold=32,
-    n_estimators=3000, verbose=-1,
+    objective="binary",
+    learning_rate=0.05,
+    num_leaves=31,
+    min_child_samples=20,
+    min_child_weight=1e-3,
+    subsample=0.8,
+    subsample_freq=1,
+    colsample_bytree=0.8,
+    reg_lambda=1.0,
+    cat_smooth=20,
+    min_data_per_group=50,
+    max_cat_threshold=32,
+    n_estimators=3000,
+    verbose=-1,
 )
 # How the TRAINING rows are weighted (metrics are always weighted):
 #   none        - every subsample row counts once. The subsample is enriched for laundering
@@ -242,6 +343,8 @@ WEIGHTINGS = ("none", "sample", "sample_sqrt")
 
 @dataclass
 class LGBMModel:
+    """Store a fitted LightGBM classifier with its feature order and training settings."""
+
     features: list
     booster: lgb.LGBMClassifier
     weighting: str
@@ -251,23 +354,42 @@ class LGBMModel:
     name: str = "lgbm"
 
     def predict_score(self, X: pd.DataFrame) -> np.ndarray:
-        return self.booster.predict_proba(X[self.features], num_iteration=self.best_iteration or None)[:, 1]
+        return self.booster.predict_proba(
+            X[self.features], num_iteration=self.best_iteration or None
+        )[:, 1]
 
     def contributions(self, X: pd.DataFrame) -> pd.DataFrame:
         """Per-row SHAP values in log-odds (LightGBM TreeSHAP)."""
-        c = self.booster.predict_proba(X[self.features], pred_contrib=True, num_iteration=self.best_iteration or None)
+        c = self.booster.predict_proba(
+            X[self.features], pred_contrib=True, num_iteration=self.best_iteration or None
+        )
         return pd.DataFrame(c, columns=self.features + ["bias"], index=X.index)
 
     def importance(self) -> pd.DataFrame:
         b = self.booster.booster_
-        return (pd.DataFrame({"feature": b.feature_name(),
-                              "gain": b.feature_importance("gain", iteration=self.best_iteration or None)})
-                .assign(gain_share=lambda d: d.gain / d.gain.sum())
-                .sort_values("gain", ascending=False).reset_index(drop=True))
+        return (
+            pd.DataFrame(
+                {
+                    "feature": b.feature_name(),
+                    "gain": b.feature_importance("gain", iteration=self.best_iteration or None),
+                }
+            )
+            .assign(gain_share=lambda d: d.gain / d.gain.sum())
+            .sort_values("gain", ascending=False)
+            .reset_index(drop=True)
+        )
 
 
-def fit_lgbm(train: Data, val: Data, features: list, art: dict, weighting: str = "none",
-             params: dict | None = None, early_stopping_rounds: int = 200, seed: int = 0) -> LGBMModel:
+def fit_lgbm(
+    train: Data,
+    val: Data,
+    features: list,
+    art: dict,
+    weighting: str = "none",
+    params: dict | None = None,
+    early_stopping_rounds: int = 200,
+    seed: int = 0,
+) -> LGBMModel:
     """LightGBM early-stopped on WEIGHTED validation PR-AUC (val = own-date, reachable rows)."""
     if weighting not in WEIGHTINGS:
         raise ValueError(f"weighting must be one of {WEIGHTINGS}")
@@ -281,19 +403,31 @@ def fit_lgbm(train: Data, val: Data, features: list, art: dict, weighting: str =
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=FutureWarning)
         warnings.filterwarnings("ignore", message=".*eval_set.*")
-        clf.fit(train.X[features], train.y, sample_weight=w,
-                eval_set=[(val.X[features], val.y)], eval_sample_weight=[val.w], eval_names=["val"],
-                eval_metric=["average_precision"], categorical_feature=cats,
-                callbacks=[lgb.early_stopping(early_stopping_rounds, first_metric_only=True, verbose=False),
-                           lgb.record_evaluation(hist)])
+        clf.fit(
+            train.X[features],
+            train.y,
+            sample_weight=w,
+            eval_set=[(val.X[features], val.y)],
+            eval_sample_weight=[val.w],
+            eval_names=["val"],
+            eval_metric=["average_precision"],
+            categorical_feature=cats,
+            callbacks=[
+                lgb.early_stopping(early_stopping_rounds, first_metric_only=True, verbose=False),
+                lgb.record_evaluation(hist),
+            ],
+        )
     best = int(clf.best_iteration_ or p["n_estimators"])
-    return LGBMModel(list(features), clf, weighting, best, {k: v for k, v in p.items() if k != "verbose"}, hist)
+    return LGBMModel(
+        list(features), clf, weighting, best, {k: v for k, v in p.items() if k != "verbose"}, hist
+    )
 
 
 @dataclass
 class SeedEnsemble:
     """Average of LightGBM models that differ only in the random seed (row / column subsampling).
     Scores, SHAP contributions and importances are means over the members."""
+
     members: list
     name: str = "lgbm_seeds"
 
@@ -320,31 +454,61 @@ class SeedEnsemble:
         return sum(m.contributions(X) for m in self.members) / len(self.members)
 
     def importance(self) -> pd.DataFrame:
-        imp = pd.concat([m.importance().set_index("feature")["gain"] for m in self.members], axis=1).mean(axis=1)
-        return (imp.rename("gain").reset_index().assign(gain_share=lambda d: d.gain / d.gain.sum())
-                .sort_values("gain", ascending=False).reset_index(drop=True))
+        imp = pd.concat(
+            [m.importance().set_index("feature")["gain"] for m in self.members], axis=1
+        ).mean(axis=1)
+        return (
+            imp.rename("gain")
+            .reset_index()
+            .assign(gain_share=lambda d: d.gain / d.gain.sum())
+            .sort_values("gain", ascending=False)
+            .reset_index(drop=True)
+        )
 
 
-def fit_lgbm_seeds(train: Data, val: Data, features: list, art: dict, weighting: str = "none",
-                   params: dict | None = None, seeds=(0, 1, 2, 3, 4)) -> SeedEnsemble:
-    return SeedEnsemble([fit_lgbm(train, val, features, art, weighting=weighting, params=params, seed=s)
-                         for s in seeds])
+def fit_lgbm_seeds(
+    train: Data,
+    val: Data,
+    features: list,
+    art: dict,
+    weighting: str = "none",
+    params: dict | None = None,
+    seeds=(0, 1, 2, 3, 4),
+) -> SeedEnsemble:
+    """Fit one LightGBM model per seed on the same splits and combine their predictions."""
+    return SeedEnsemble(
+        [
+            fit_lgbm(train, val, features, art, weighting=weighting, params=params, seed=s)
+            for s in seeds
+        ]
+    )
 
 
 def best_f1(y, s, w) -> dict:
     """Weighted F1 at the best threshold (the way the IBM paper reports minority-class F1)."""
     from sklearn.metrics import precision_recall_curve
+
     p, r, thr = precision_recall_curve(y, s, sample_weight=w)
     f1 = np.where(p + r > 0, 2 * p * r / np.maximum(p + r, 1e-12), 0)
     i = int(np.nanargmax(f1[:-1])) if len(f1) > 1 else 0
-    return {"f1": float(f1[i]), "precision": float(p[i]), "recall": float(r[i]), "threshold": float(thr[i])}
+    return {
+        "f1": float(f1[i]),
+        "precision": float(p[i]),
+        "recall": float(r[i]),
+        "threshold": float(thr[i]),
+    }
 
 
 def split_budget_alerts(s, day, w, group, budget: float, group_share: float) -> np.ndarray:
     """Daily top-k alerts with part of the budget reserved for one group of rows (e.g. non-ACH):
     each day, ``group_share`` of the alert volume goes to the top-scored rows of the group and the
     rest to the top-scored rows outside it. Volume is weighted (= real transfers)."""
-    s, w, day, group = np.asarray(s, float), np.asarray(w, float), np.asarray(day), np.asarray(group, bool)
+    s, w, day, group = (
+        np.asarray(s, float),
+        np.asarray(w, float),
+        np.asarray(day),
+        np.asarray(group, bool),
+    )
     alert = np.zeros(len(s), bool)
     for d in np.unique(day):
         on_day = day == d
@@ -355,11 +519,13 @@ def split_budget_alerts(s, day, w, group, budget: float, group_share: float) -> 
                 continue
             order = idx[np.argsort(-s[idx], kind="mergesort")]
             k = int(np.searchsorted(np.cumsum(w[order]), share * total, side="right"))
-            alert[order[:max(k, 1)]] = True
+            alert[order[: max(k, 1)]] = True
     return alert
 
 
-# ================================================================== alerts
+# ==============================================================================
+# Alerts
+# ==============================================================================
 def daily_thresholds(s, day, w, budget: float) -> dict:
     """Per day: the score of the last row inside the top ``budget`` share of that day's weighted volume."""
     s, w, day = np.asarray(s, float), np.asarray(w, float), pd.Series(np.asarray(day))
@@ -374,11 +540,14 @@ def daily_thresholds(s, day, w, budget: float) -> dict:
 
 
 def apply_thresholds(s, day, thr: dict, fallback: float) -> np.ndarray:
+    """Flag scores at or above the daily cutoff, falling back when no cutoff is available."""
     t = pd.Series(np.asarray(day)).map(thr).fillna(fallback).to_numpy(float)
     return np.asarray(s, float) >= t
 
 
-# ================================================================== bundle for the agent layer
+# ==============================================================================
+# Model bundles for agent reviews
+# ==============================================================================
 def reason_text(contrib: pd.DataFrame, X: pd.DataFrame, top: int = 3) -> list:
     """'new_pair_48h=1 (+1.20), conversion_before=1 (+0.95), ...' per row (log-odds contributions)."""
     c = contrib.drop(columns="bias")
@@ -396,17 +565,32 @@ def save_bundle(path: Path, model, art: dict, budget: float, threshold: float, i
     """model + feature list + category levels + alert rule (daily top-k share, val threshold as fallback)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "features": list(model.features), "category_levels": art["category_levels"],
-                 "alert_budget": float(budget), "threshold": float(threshold), "info": info}, path)
+    joblib.dump(
+        {
+            "model": model,
+            "features": list(model.features),
+            "category_levels": art["category_levels"],
+            "alert_budget": float(budget),
+            "threshold": float(threshold),
+            "info": info,
+        },
+        path,
+    )
 
 
 def load_bundle(path: Path) -> dict:
+    """Load a trusted model bundle saved by the modelling pipeline."""
     return joblib.load(path)
 
 
-def score_transactions(bundle: dict, X: pd.DataFrame, meta: pd.DataFrame | None = None,
-                       explain: bool = True, top: int = 3) -> pd.DataFrame:
-    """Score rows of the 03 feature table -> score, alert, top reasons.
+def score_transactions(
+    bundle: dict,
+    X: pd.DataFrame,
+    meta: pd.DataFrame | None = None,
+    explain: bool = True,
+    top: int = 3,
+) -> pd.DataFrame:
+    """Return scores and alert flags, adding reasons when requested and supported.
 
     ``X`` may hold the categories as text or as Categorical. With ``meta`` (rows of
     the matching *_meta file: Timestamp and weight), alerts are each day's top
@@ -418,7 +602,9 @@ def score_transactions(bundle: dict, X: pd.DataFrame, meta: pd.DataFrame | None 
     if meta is not None:
         day = pd.to_datetime(meta["Timestamp"]).dt.date.to_numpy()
         w = meta["weight"].to_numpy(float) if "weight" in meta else np.ones(len(s))
-        alert = apply_thresholds(s, day, daily_thresholds(s, day, w, bundle["alert_budget"]), bundle["threshold"])
+        alert = apply_thresholds(
+            s, day, daily_thresholds(s, day, w, bundle["alert_budget"]), bundle["threshold"]
+        )
     else:
         alert = s >= bundle["threshold"]
     out = pd.DataFrame({"score": s, "alert": alert}, index=X.index)

@@ -188,8 +188,8 @@ The CLI also mediates by default. Add `--no-mediate` to skip the debate and
 mediation. Mediator output is printed but is not saved automatically:
 
 ```bash
-python aml/run_agent_review.py --row-id 681848
-python aml/run_agent_review.py --row-id 681848 --no-mediate
+python agents/evaluation/run_agent_review.py --row-id 681848
+python agents/evaluation/run_agent_review.py --row-id 681848 --no-mediate
 ```
 
 For prepared data, `service.py` uses `aml/src/sample_modeling.py` and
