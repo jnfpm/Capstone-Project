@@ -220,6 +220,36 @@ MEDIATION_JSON_SCHEMA = {
 }
 
 
+def mediation_json_schema(finding_count: int) -> dict:
+    """The mediation schema with one named, required entry per prosecution finding.
+
+    A list can only require one item, and in test run 4208632 v2 the model closed
+    the list after finding 1 of 3, twice. Structured output cannot leave out a
+    required key, so the answer cannot end before every finding is assessed.
+    The finding number comes from the key, as in finding_2.
+    """
+    item = MEDIATION_JSON_SCHEMA["properties"]["findings"]["items"]
+    entry = {
+        **item,
+        "properties": {
+            name: rule for name, rule in item["properties"].items()
+            if name != "prosecution_finding"
+        },
+        "required": [name for name in item["required"] if name != "prosecution_finding"],
+    }
+    keys = [f"finding_{number}" for number in range(1, finding_count + 1)]
+    findings = {
+        "type": "object",
+        "properties": {key: entry for key in keys},
+        "required": keys,
+        "additionalProperties": False,
+    }
+    return {
+        **MEDIATION_JSON_SCHEMA,
+        "properties": {**MEDIATION_JSON_SCHEMA["properties"], "findings": findings},
+    }
+
+
 def validate_reply(
     reply: DefenseReply, prosecution: AgentReport, evidence: Sequence[Evidence]
 ) -> None:

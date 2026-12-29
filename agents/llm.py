@@ -7,7 +7,6 @@ from dataclasses import asdict, replace
 from agents import config, tracing
 from agents.case_context import compact_records
 from agents.contracts import (
-    MEDIATION_JSON_SCHEMA,
     REPORT_JSON_SCHEMA,
     REPLY_JSON_SCHEMA,
     REBUTTAL_JSON_SCHEMA,
@@ -21,6 +20,7 @@ from agents.contracts import (
     MediatorFinding,
     MediatorResolution,
     debate_record,
+    mediation_json_schema,
     pending_findings,
     unrebutted_objections,
     validate_reply,
@@ -308,6 +308,19 @@ def _generate_turn(speaker, system, prompt, citations, text_generator):
     return turn(agent=speaker, replies=citations.restore(replies))
 
 
+def _numbered_findings(named: dict) -> list:
+    """Turn {"finding_2": {...}} into [{"prosecution_finding": 2, ...}]."""
+    findings = []
+    for key, item in named.items():
+        number = key.removeprefix("finding_")
+        if key == number or not number.isdigit() or not isinstance(item, dict):
+            raise ValueError(f"Mediator finding key {key!r} is invalid.")
+        if "prosecution_finding" in item:
+            raise ValueError(f"Mediator finding {key} must not repeat its number.")
+        findings.append({"prosecution_finding": int(number), **item})
+    return findings
+
+
 def generate_mediator_resolution(
     evidence: Sequence[Evidence],
     prosecution: AgentReport,
@@ -349,8 +362,10 @@ def generate_mediator_resolution(
     if text_generator is not None:
         answer = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)
     else:
+        # One required key per finding, so no finding can be left out.
         answer = _generate_text(
-            MEDIATOR_SYSTEM_PROMPT, prompt, json_schema=MEDIATION_JSON_SCHEMA
+            MEDIATOR_SYSTEM_PROMPT, prompt,
+            json_schema=mediation_json_schema(len(prosecution.findings)),
         )
 
     try:
@@ -363,6 +378,10 @@ def generate_mediator_resolution(
         raise ValueError(
             "The mediator response must contain agent, findings, open_questions and summary."
         )
+    # The model answers with named keys (finding_1, ...); scripted answers may
+    # still use the numbered list. Both become the same list here.
+    if isinstance(payload["findings"], dict):
+        payload["findings"] = _numbered_findings(payload["findings"])
     if payload["agent"] != "mediator" or not isinstance(payload["findings"], list):
         raise ValueError("The mediator response requires agent='mediator' and a findings list.")
 

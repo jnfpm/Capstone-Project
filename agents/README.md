@@ -100,6 +100,14 @@ wrote it, it called skipped points "maintained" (validation runs 3519372 v4 and
 contradicts. Silence is not agreement, and a skipped objection is not a
 concession.
 
+The model answers findings as named keys, `finding_1` to `finding_N`, all
+required by the JSON schema that `mediation_json_schema` builds for each case.
+With a list, the schema can only require one item, and in test run 4208632 v2
+the model closed the list after finding 1 of 3 on both attempts. Structured
+output cannot leave out a required key, so every finding is assessed. The code
+turns the keys back into the numbered list; scripted answers may still use the
+list.
+
 `MediatorResolution` also has case-level fields. `open_questions` holds the
 questions that apply to the whole case (ownership, purpose of the transfers,
 fuller history) once; a finding's own `open_questions` hold only questions

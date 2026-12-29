@@ -436,15 +436,15 @@ def build_mediator_prompt(
     targets = every[0] if len(every) == 1 else ", ".join(every[:-1]) + " and " + every[-1]
     example = {
         "agent": "mediator",
-        "findings": [
-            {
-                "prosecution_finding": 1,
+        # One key per prosecution finding, required by the schema (test run 4208632 v2).
+        "findings": {
+            "finding_1": {
                 "outcome": "inconclusive",
                 "assessment": "The supplied evidence does not resolve this claim.",
                 "evidence_ids": ["exact-evidence-id"],
                 "open_questions": ["What record specific to this finding would resolve the gap?"],
             }
-        ],
+        },
         "open_questions": ["What question applies to the whole case?"],
         "summary": "Two to four sentences on the outcomes above, with no new facts.",
     }

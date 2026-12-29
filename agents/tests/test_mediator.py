@@ -22,6 +22,7 @@ from agents.contracts import (
     ProsecutionRebuttal,
     ReplyFinding,
     debate_record,
+    mediation_json_schema,
     validate_mediation,
 )
 from agents.llm import generate_mediator_resolution
@@ -452,6 +453,57 @@ class MediatorTests(unittest.TestCase):
                 _, result, create_resolution = self._mediate(bad, self.resolution)
                 self.assertEqual(create_resolution.call_count, 2)
                 self.assertIs(result.mediation, self.resolution)
+
+    def test_schema_requires_one_named_entry_per_finding(self):
+        # Test run 4208632 v2 closed a findings list after 1 of 3. Named, required
+        # keys leave the model no way to stop early.
+        findings = mediation_json_schema(3)["properties"]["findings"]
+
+        self.assertEqual(findings["required"], ["finding_1", "finding_2", "finding_3"])
+        self.assertFalse(findings["additionalProperties"])
+        entry = findings["properties"]["finding_2"]
+        self.assertNotIn("prosecution_finding", entry["properties"])
+        self.assertNotIn("prosecution_finding", entry["required"])
+        self.assertIn("summary", mediation_json_schema(3)["required"])
+
+    def test_model_answer_with_named_findings_becomes_the_numbered_list(self):
+        prosecution = replace(self.prosecution, findings=self.prosecution.findings * 3)
+        item = {"outcome": "inconclusive", "assessment": "Not resolved.",
+                "evidence_ids": ["E1"], "open_questions": ["What would resolve it?"]}
+        answer = json.dumps({
+            "agent": "mediator",
+            "findings": {f"finding_{n}": item for n in (1, 2, 3)},
+            "open_questions": [],
+            "summary": "The findings stay open. More records are needed.",
+        })
+
+        with patch("agents.llm._generate_text", return_value=answer) as generate:
+            resolution = generate_mediator_resolution(
+                self.evidence, prosecution, self.defense, self.reply
+            )
+
+        schema = generate.call_args.kwargs["json_schema"]
+        self.assertEqual(
+            schema["properties"]["findings"]["required"],
+            ["finding_1", "finding_2", "finding_3"],
+        )
+        self.assertEqual([f.prosecution_finding for f in resolution.findings], [1, 2, 3])
+        self.assertEqual(resolution.findings[2].evidence_ids, ["tx-1"])
+        self.assertTrue(resolution.findings[1].debate.startswith("Debate: Defense did not"))
+
+    def test_named_finding_keys_must_carry_a_finding_number(self):
+        item = {"outcome": "supported", "assessment": "Recorded.",
+                "evidence_ids": ["tx-1"], "open_questions": []}
+        for findings in ({"finding_x": item}, {"first": item},
+                         {"finding_1": {**item, "prosecution_finding": 1}}):
+            with self.subTest(findings=list(findings)):
+                answer = json.dumps({"agent": "mediator", "findings": findings,
+                                     "open_questions": [], "summary": "One. Two."})
+                with self.assertRaisesRegex(ValueError, "Mediator finding"):
+                    generate_mediator_resolution(
+                        self.evidence, self.prosecution, self.defense, self.reply,
+                        text_generator=lambda system, user, answer=answer: answer,
+                    )
 
     def test_retry_is_told_which_findings_the_first_answer_missed(self):
         # Test run 4208632 v2: both attempts assessed only finding 1 of 3, because
