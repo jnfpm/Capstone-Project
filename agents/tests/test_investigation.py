@@ -177,6 +177,8 @@ class InvestigationTests(unittest.TestCase):
                             "open_questions": [],
                         }
                     ],
+                    "open_questions": [],
+                    "summary": "The finding is checked. Nothing remains open.",
                 }
             )
 

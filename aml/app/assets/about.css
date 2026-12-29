@@ -1,0 +1,266 @@
+#clear-about {
+    --ink: #2b2e35;
+    --purple: #6b3fde;
+    --line: #e3dfea;
+    color: var(--ink);
+    container-type: inline-size;
+}
+#clear-about [hidden] { display: none; }
+#clear-about :is(h1,h2,h3,p) { margin: 0; padding: 0; line-height: 1.4; }
+#clear-about h1 { font-size: clamp(2rem, 3.2cqi, 3rem); }
+#clear-about h2 { font-size: 1.55rem; margin-bottom: 1rem; }
+#clear-about h3 { font-size: 1.12rem; }
+#clear-about h1 + p { color: #615d69; font-size: 1.1rem; margin: .25rem 0 2rem; }
+#clear-about section {
+    background: white;
+    padding: clamp(1rem, 3cqi, 3rem);
+    min-height: 36rem;
+}
+#clear-about button {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+    background: transparent;
+    border: 0;
+    padding: .8rem 1rem;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+}
+#clear-about button:hover { color: var(--purple); background: #f7f3ff; }
+#clear-about .actions, #clear-about fieldset {
+    display: flex;
+    gap: .8rem;
+    flex-wrap: wrap;
+    margin: 1.75rem 0;
+    padding: 0;
+    border: none;
+}
+#clear-about .actions button {
+    font-weight: 600;
+    border-radius: 7px;
+    padding: .65rem .85rem;
+}
+#clear-about .actions button {
+    background: var(--purple);
+    color: white;
+}
+#clear-about details { border-top: 1px solid var(--line); }
+#clear-about summary { cursor: pointer; font-weight: 600; padding: .95rem 0; list-style: none; }
+#clear-about summary::after { content: "+"; float: right; color: var(--purple); }
+#clear-about details[open] summary::after { content: "-"; }
+#clear-about details p { padding-bottom: 1rem; }
+#clear-about .feedback-header, #clear-about .message-label, #clear-about .actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .75rem;
+}
+#clear-about .feedback-header {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 1.5rem;
+}
+#clear-about .recipient, #clear-about #privacy, #clear-count {
+    color: #696473;
+    font-size: .92rem;
+    overflow-wrap: anywhere;
+}
+#clear-about fieldset { gap: 0; min-width: 0; }
+#clear-about legend, #clear-about .message-label label { font-weight: 600; }
+#clear-about legend { padding: 0 0 .85rem; }
+#clear-about fieldset label { flex: 1; position: relative; cursor: pointer; }
+#clear-about fieldset input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+}
+#clear-about fieldset span {
+    justify-content: center;
+    border: 1px solid #bbb5c8;
+    padding: .85rem .3rem;
+    height: 100%;
+}
+#clear-about fieldset label:first-of-type span { border-radius: 8px 0 0 8px; }
+#clear-about fieldset label:last-of-type span { border-radius: 0 8px 8px 0; }
+#clear-about fieldset label:hover span { background: #faf7ff; }
+#clear-about fieldset input:checked + span {
+    background: #f1eafc;
+    color: var(--purple);
+    border-color: currentColor;
+    font-weight: 600;
+}
+#clear-about fieldset input:focus-visible + span { outline: 2px solid var(--purple); outline-offset: 2px; }
+#clear-about textarea {
+    box-sizing: border-box;
+    display: block;
+    margin-top: .8rem;
+    width: 100%;
+    font: inherit;
+    border: 1px solid #bbb5c8;
+    border-radius: 8px;
+    padding: 1rem;
+    resize: vertical;
+    min-height: 10rem;
+}
+#clear-about .actions { margin-bottom: 0; }
+#clear-about .actions button { margin-left: auto; padding: .8rem 1.2rem; }
+#clear-about .actions button:hover { background: #5222ab; }
+
+/* Mask icons inherit the label colour in both selection states. */
+#share-feedback :is(.recipient, fieldset span, #privacy, button) {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+}
+#share-feedback :is(.recipient, fieldset span, #privacy, button)::before {
+    content: "";
+    background: currentColor;
+    width: 1.25rem;
+    height: 1.25rem;
+    flex: none;
+    mask: var(--symbol) center / contain no-repeat;
+}
+#share-feedback .recipient, #share-feedback button {
+    --symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5h20v14H2z M2 6l10 7L22 6'/%3E%3C/svg%3E");
+}
+#share-feedback .issue {
+    --symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v7m0 4v.1'/%3E%3C/svg%3E");
+}
+#share-feedback .suggestion {
+    --symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9z M10 20h4m-3 3h2'/%3E%3C/svg%3E");
+}
+#share-feedback .other {
+    --symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 11a9 8 0 0 1-13 7l-6 3 2-6a9 8 0 1 1 17-4Z'/%3E%3C/svg%3E");
+}
+#share-feedback #privacy {
+    --symbol: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E");
+}
+@container (max-width: 720px) {
+    #clear-about fieldset { flex-direction: column; gap: .4rem; }
+    #clear-about #share-feedback fieldset label span { border-radius: 7px; justify-content: flex-start; padding-left: 1rem; }
+    #clear-about .actions button { justify-content: center; width: 100%; }
+}
+
+/* The guide shares its FAQ search and image viewer across the four sections. */
+#review-guide .guide-tabs, #review-guide .tour-controls, #review-guide .step-title,
+#review-guide .faq-heading, #review-guide .tour-dots {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .6rem;
+}
+#review-guide .guide-tabs { margin: .75rem 0 1.65rem; border-bottom: 1px solid var(--line); }
+#review-guide .guide-tabs button { padding: .8rem .65rem; border-bottom: 3px solid transparent; }
+#review-guide .guide-tabs [aria-pressed=true] {
+    color: var(--purple);
+    border-color: currentColor;
+    font-weight: 600;
+}
+#review-guide .step-title, #review-guide .faq-heading { justify-content: space-between; }
+#review-guide .step-title span, #review-guide figcaption { color: #696473; font-size: .88rem; }
+#review-guide .step-title h2, #review-guide .faq-heading h2 { margin: 0; }
+#review-guide .walkthrough {
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    align-items: center;
+    gap: 2rem;
+    margin: 1.4rem 0;
+}
+#review-guide figure { margin: 0; background: #f0e9fc; padding: 1rem; border-radius: 12px; }
+#review-guide figcaption { margin-top: .75rem; }
+#review-guide .guide-shot {
+    position: relative;
+    padding: 0;
+    width: 100%;
+    justify-content: center;
+    cursor: zoom-in;
+}
+#review-guide .guide-shot img {
+    width: auto;
+    max-width: 100%;
+    max-height: 19rem;
+    border-radius: 6px;
+    box-shadow: 0 3px 12px #35215818;
+}
+#review-guide ol { list-style: none; counter-reset: item; margin: 0; padding: 0; }
+#review-guide li {
+    position: relative;
+    padding-left: 2.45rem;
+    margin: 0 0 1.2rem;
+    line-height: 1.5;
+}
+#review-guide li:last-child { margin-bottom: 0; }
+#review-guide b { display: block; font-size: 1.07rem; margin-bottom: .2rem; }
+#review-guide li::before, #review-guide .guide-shot i {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    font: 600 .9rem Inter, sans-serif;
+    background: var(--purple);
+    color: white;
+}
+#review-guide li::before { counter-increment: item; content: counter(item); left: 0; }
+#review-guide .guide-shot i { transform: translateY(-50%); width: 1.25rem; height: 1.25rem; font-size: .75rem; }
+#review-guide .tour-dots { gap: 0; margin-right: auto; }
+#review-guide .tour-dots button { padding: .5rem; border-radius: 50%; }
+#review-guide .tour-dots button::after {
+    content: "";
+    background: #d7d1df;
+    border-radius: 50%;
+    width: .75rem;
+    height: .75rem;
+}
+#review-guide .tour-dots [aria-pressed=true]::after { background: var(--purple); }
+#review-guide .tour-next { color: white; background: var(--purple); border-radius: 7px; font-weight: 600; }
+#review-guide .tour-next:hover { background: #5024b9; }
+#review-guide .faq-empty:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem;
+    background: #f1eafc;
+    border-radius: 8px;
+}
+#review-guide .faq-empty p { flex: 1 1 18rem; }
+#review-guide .faq-empty a {
+    color: white;
+    background: var(--purple);
+    padding: .7rem 1rem;
+    border-radius: 7px;
+    font-weight: 600;
+    text-decoration: none;
+}
+#review-guide .faq-empty a:hover { background: #5024b9; }
+#review-guide .tour-prev:disabled { display: none; }
+#review-guide .faq-heading {
+    border-top: 1px solid var(--line);
+    padding: 1.6rem 0 1.2rem;
+    margin-top: 2rem;
+}
+#review-guide .faq-search {
+    border: 1px solid #bbb5c8;
+    border-radius: 7px;
+    padding: .6rem .9rem;
+    max-width: 100%;
+    font: inherit;
+}
+#review-guide details[open] summary { color: var(--purple); }
+#review-guide dialog { border: none; padding: 1rem; border-radius: 12px; margin: auto; }
+#review-guide dialog::backdrop { background: #20193699; }
+#review-guide dialog img { display: block; max-width: none; max-height: 75vh; }
+#review-guide dialog button { position: sticky; left: 0; margin-left: auto; color: var(--purple); }
+@container (max-width: 850px) {
+    #review-guide .walkthrough { grid-template-columns: 1fr; gap: 1.2rem; }
+}
+@container (max-width: 650px) {
+    #review-guide .guide-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+    #review-guide .guide-tabs button { font-size: .9rem; padding: .5rem 0; }
+    #review-guide .tour-next { width: 100%; justify-content: center; }
+    #review-guide .guide-shot i { display: none; }
+}

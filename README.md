@@ -26,7 +26,7 @@ uv run pytest
 ```
 
 `uv run pytest` needs no internet, API key or database: the tests use a scripted model and
-small example data, and skip the MongoDB tests when `MONGODB_URI` is not set.
+small example data, and skip MongoDB integration tests by default.
 
 ## Run the app
 
@@ -34,13 +34,39 @@ small example data, and skip the MongoDB tests when `MONGODB_URI` is not set.
 uv run streamlit run aml/app/main.py
 ```
 
-The app first asks **who is reviewing**: the analyst picks their name from `ANALYSTS` (in
-`.env`; by default Maiara, Joana, Mariana and Daniyal). Each decision is saved with that name,
-for the audit trail and the dashboard. The name is kept for the browser tab only, and
-**Switch** (top right) chooses another analyst and clears the conversation with the assistant.
-This labels who decided; it is **not authentication**, since anyone can pick any name.
+### Analyst sign-in
 
-**Personal data.** The only personal data CLEAR stores is the analyst's first name on each
+Set `MONGODB_URI` in the root `.env` and use an active account from `clear.users`.
+The app verifies the password against the stored scrypt hash at sign-in. Account changes
+take effect at the next sign-in. Changing a display name preserves the stable analyst label
+used for decisions and dashboards.
+
+All signed-in analysts have the same app features. Demo decisions affect the audit trail and dashboards,
+and the demo account can make paid model calls.
+
+**Forgot password?** opens an email draft to CLEAR support. After verifying the requester,
+an operator can reset the password locally using the same `MONGODB_URI` as the app.
+
+```powershell
+uv run python -m scripts.manage_users reset demo
+```
+
+Replace `demo` with the target username. Enter the new password at the prompts and
+deliver it privately. Never request the old password by email. For a new installation,
+create the first account with the command below, replacing the example values.
+Keep the label unique and stable. The script prompts for the password.
+
+```powershell
+uv run python -m scripts.manage_users create example --name "Example Analyst" --label Example
+```
+
+Run `uv run python -m scripts.manage_users --help` for the other account operations.
+
+Use the initials menu to sign out and clear the session. Refreshing the page requires
+a new login. This prototype allows unlimited attempts. Restrict access to trusted users
+and add rate limiting before public deployment.
+
+**Personal data.** CLEAR records the analyst's stable label on each
 decision they save, needed to know who decided what. It is kept with the decision, which is
 never edited or deleted, as an audit trail. The transactions are the synthetic IBM AML dataset.
 
@@ -68,38 +94,43 @@ red-green colour-blind readers can tell them apart.
 
 | What | Where | In git |
 |---|---|---|
-| Transactions (the model's subsample, 750,045 transfers, 1–10 Sep 2022) | MongoDB Atlas, `clear.transactions`; or the local files `aml/data/processed/sample/group/*.parquet` | No |
-| Analyst decisions | MongoDB Atlas, `clear.analyst_decisions`; or the local SQLite file `data/analyst_decisions.sqlite3` | No |
+| Transactions (the model's subsample, 750,045 transfers, 1â€“10 Sep 2022) | MongoDB Atlas, `clear.transactions`; or the local files `aml/data/processed/sample/group/*.parquet` | No |
+| Analyst accounts and password hashes | MongoDB Atlas, `clear.users` | No |
+| Analyst decisions | MongoDB Atlas, `clear.analyst_decisions`, or SQLite for offline tests | No |
+| Completed agent reviews | MongoDB Atlas, `clear.reviews`; or the same local SQLite file | No |
 | What the model needs to score an alert's day, and the list of alerts | `aml/serving/` (meta, features and `alerts.parquet`, without labels) and `aml/models/txn_scorer.joblib` | Yes |
 | Regulation corpus | `agents/legislations/` | Yes |
 
-`agents/store.py` is the only code that reads or writes transactions and decisions.
+`agents/store.py` is the only code that reads or writes transactions, decisions and reviews.
 `make_store()` returns a `MongoStore` when `MONGODB_URI` is set and a `ParquetStore` (local
-Parquet files read with DuckDB, plus SQLite) when it is not. Both have the same six methods
+Parquet files read with DuckDB, plus SQLite) when it is not. Both implement the same interface
 and return the same column names, so the agents and tools never know which one ran. The app
 makes one store per browser tab, in `st.session_state`.
 
 No label or sampling column (`Is Laundering`, `Attempt ID`, `Pattern Type`, `weight`,
 `seed_from`, ...) is stored in MongoDB: the loader copies only the fields listed in
 `store.MONGO_FIELDS`. Decisions are appended, never edited: the newest one is the current
-decision and the earlier ones stay as an audit trail.
+decision and the earlier ones stay as an audit trail. Completed reviews are kept the same way:
+the assistant reuses a saved review instead of paying for the model calls again, and reads it
+with `get_review` to answer follow-up questions (see `docs/ARCHITECTURE.md`, "Saved reviews").
 
 **Limitation.** The database holds the model's account-based subsample, not the full
 5-million-row dataset, which would not fit in the free tier's 512 MB. History is complete for
 the sampled (seed) accounts only; a counterparty's other transfers may be missing. Every
 history the agents receive says so in its coverage note.
 
-**A fresh clone without MongoDB** runs the tests, starts the app, lists alerts and scores them,
-because `aml/serving/` is committed. It has no transaction history: `aml/data/` is not in git,
-so a review states that the source data is missing instead of presenting an empty history.
-Set `MONGODB_URI`, or rebuild `aml/data/` with the notebooks in `aml/notebooks/`.
+**Without MongoDB**, you can run offline tests and open the landing page. Sign-in
+requires MongoDB even when local transaction files are available.
 
 ### Set up MongoDB Atlas
 
-1. Create a free (M0) cluster at <https://www.mongodb.com/atlas>, a database user with read and
-   write access, and allow your address under **Network Access**. **Connect > Drivers** gives
-   the connection string; fill in the password.
-2. In `.env`: `MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/`
+1. In Atlas, open **Database & Network Access**. For a new installation, grant
+   `readWrite` on `clear` and allow the required client addresses under **Network Access**.
+   The shared prototype currently uses `readWriteAnyDatabase`, which also allows changes
+   outside `clear`. The app and management script share the same database identity, so
+   database logs alone cannot distinguish their actions.
+2. Set `MONGODB_URI` in the root `.env` using the connection string from **Connect > Drivers**.
+   Atlas enforces access through roles. A database name in the URL only selects a default.
 3. Load the transactions once, from a computer that has `aml/data/processed/` (built by the
    notebooks):
 
@@ -112,8 +143,10 @@ Set `MONGODB_URI`, or rebuild `aml/data/` with the notebooks in `aml/notebooks/`
    It loads in batches of 10,000, retries a dropped connection, checks the final count,
    creates the indexes and prints the storage used (about 133 MB of 512 MB). It never touches
    the analyst decisions.
-4. `uv run pytest agents/tests/test_store_mongo.py -v` checks the database against the local
-   store, in a database of its own (`clear_test`), emptied before and after.
+4. Optional integration tests drop collections in `clear_test`. In a separate shell,
+   point `MONGODB_URI` at a disposable test instance with access to `clear_test`,
+   set `$env:RUN_MONGO_TESTS = "1"` and run `uv run pytest agents/tests/test_store_mongo.py -v`.
+   Never run these tests with the shared project credential.
 
 After the preprocessing or the model changes, run
 `uv run python scripts/export_serving_files.py` to refresh `aml/serving/`, then commit it.
@@ -136,19 +169,17 @@ Streamlit Community Cloud runs the app from this GitHub repository, free.
    TRACE_CONTENT = "false"
    ```
 
-   Community Cloud gives them to the app as environment variables, so `agents/config.py`
-   reads them as it reads `.env`. Leave out a line you have no value for. Never commit these
-   values.
-3. In Atlas **Network Access**, allow access from anywhere (`0.0.0.0/0`): the deployed app
-   connects from addresses you do not control, so the database user and password protect it.
+   The prototype shares one credential for the app and account management. Anyone
+   with that credential can modify accounts and data in `clear`. Keep it private.
+   Separate these privileges before using the app in production.
+3. In Atlas **Network Access**, allow only the network addresses required by the deployment.
 4. **Deploy.** Community Cloud installs the exact versions in `uv.lock`; the logs are under
    **Manage app**.
 
 What to know:
 
 - The server's disk is reset on every deploy and reboot, and `aml/data/` is not in git. That is
-  why transactions and decisions live in Atlas: without `MONGODB_URI` the deployed app has no
-  history, and its decisions would be lost on the next reboot.
+  why transactions, decisions and reviews live in Atlas: without `MONGODB_URI`, sign-in is unavailable.
 - An app nobody opens for twelve hours goes to sleep. Open it before a demonstration.
 - `packages.txt` lists the system packages Community Cloud installs before the app starts:
   `libgomp1`, the OpenMP library LightGBM needs on Linux.
@@ -161,5 +192,5 @@ The storage layer follows the course's reference project
 [mb-cardoso/expense-agent](https://github.com/mb-cardoso/expense-agent): a `Store` protocol
 with a local and a MongoDB implementation chosen by `make_store()`, `config.py` as the only
 module that reads the environment, one store per browser tab, and a MongoDB test that runs in
-its own database and is skipped without `MONGODB_URI`. The code in `agents/store.py` and
+its own database on explicit opt-in. The code in `agents/store.py` and
 `scripts/` was written for CLEAR.

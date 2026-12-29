@@ -5,13 +5,14 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pandas as pd  # type: ignore[import-untyped]
 from anthropic import APIError as AnthropicAPIError
 from google.genai.errors import APIError as GoogleAPIError
 
+from agents import config
 from agents.chat_agent import ChatTool, ToolExecutionError
 from agents.decisions import (
     DECISION_VALUES,
@@ -35,10 +36,16 @@ MAX_PASSAGE_PREVIEW = (
     600  # Shorten legal passages in alert details; search_regulations gives full text.
 )
 MAX_LISTED_DECISIONS = 50  # Most alerts list_my_decisions returns in one call.
-MAX_CACHED_ALERTS = 32  # Bound memory used by cached cases and reviews.
+MAX_CACHED_ALERTS = 32  # Bound memory used by cached cases.
+# The debate's two successful endings (agents/orchestrator.py); any other ending is incomplete.
+COMPLETE_STOP_REASONS = ("max_rounds_reached", "no_pending_objections")
 
-# Shared by every conversation in this process and cleared when the app restarts.
+# Built cases, shared by every conversation in this process and cleared when the app restarts.
+# The assistant's reviews are not kept here: completed ones are saved in the store, which
+# outlives a restart.
 _CASE_CACHE: OrderedDict = OrderedDict()
+# Reviews run from the case page (run_review, saved_review), kept until the app restarts.
+# saved_review and run_review used this name without defining it.
 _REVIEW_CACHE: OrderedDict = OrderedDict()
 
 
@@ -154,7 +161,11 @@ def run_review(row_id: int, store: Store):
         ValueError,
     ) as error:
         raise ToolExecutionError(str(error)) from error
-    _remember(_REVIEW_CACHE, row_id, result)
+    # Keep only a review with a mediator assessment. An incomplete one (a debate turn or
+    # the mediator failed twice, as in test run 4208632 v2) would otherwise be shown again
+    # as if it were finished.
+    if result.mediation is not None:
+        _remember(_REVIEW_CACHE, row_id, result)
     return result
 
 
@@ -176,8 +187,11 @@ def _get_alert_details(store: Store, arguments: dict[str, object]) -> dict[str, 
         )
     try:
         current = latest_decision(row_id, store)
+        saved_review = store.latest_review(row_id)
     except STORE_ERRORS as error:
-        raise ToolExecutionError(f"Could not read analyst decisions: {error}") from error
+        raise ToolExecutionError(
+            f"Could not read the alert's decision or review: {error}"
+        ) from error
     return {
         "alert_id": case.alert_id,
         "timestamp": case.timestamp.isoformat(),
@@ -185,83 +199,143 @@ def _get_alert_details(store: Store, arguments: dict[str, object]) -> dict[str, 
         "model_reasons": list(case.reasons),
         "evidence": evidence,
         "current_decision": asdict(current) if current else None,
-        "review_available": row_id in _REVIEW_CACHE,
+        "review_available": saved_review is not None,
     }
 
 
-def _cited_evidence(result):
-    context = result.debate.context
-    if context is None:
+def _replies(turn) -> list[dict[str, object]]:
+    """A debate turn's replies, or an empty list for a turn that did not happen."""
+    return [asdict(reply) for reply in turn.replies] if turn is not None else []
+
+
+def _cited_evidence(result) -> list[dict[str, object]]:
+    """Every evidence item that any turn cites, so the analyst can check it in the review."""
+    debate = result.debate
+    if debate.context is None:
         return []
-    findings = [*result.debate.prosecution.findings, *result.debate.defense.findings]
-    if result.defense_reply:
-        findings.extend(result.defense_reply.replies)
-    if result.mediation:
+    findings = [*debate.prosecution.findings, *debate.defense.findings]
+    for turn in (debate.defense_reply, debate.prosecution_rebuttal, debate.defense_response):
+        if turn is not None:
+            findings.extend(turn.replies)
+    if result.mediation is not None:
         findings.extend(result.mediation.findings)
     ids = {key for finding in findings for key in finding.evidence_ids}
-    return [asdict(item) for item in context.evidence if item.id in ids]
+    return [asdict(item) for item in debate.context.evidence if item.id in ids]
+
+
+def _review_document(row_id: int, result) -> dict[str, object]:
+    """One review as a JSON-ready document: what the assistant reads and what the store keeps.
+
+    A review is complete only when the debate ended in one of its two successful ways and the
+    mediator assessed it. Otherwise it keeps the turns that passed validation, says where the
+    debate stopped and is never saved (B2 design: "mark the debate incomplete").
+    """
+    debate = result.debate
+    complete = debate.stop_reason in COMPLETE_STOP_REASONS and result.mediation is not None
+    return {
+        "row_id": row_id,
+        "alert_id": result.alert_id,
+        "reviewed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "provider": config.PROVIDER,
+        "model": config.MODEL,
+        "complete": complete,
+        "rounds_completed": debate.rounds_completed,
+        "stop_reason": debate.stop_reason,
+        "failed_stage": debate.failed_stage,
+        "score": float(result.score),
+        "model_reasons": [str(reason) for reason in result.reasons],
+        "prosecution": [asdict(finding) for finding in debate.prosecution.findings],
+        "defense": [asdict(finding) for finding in debate.defense.findings],
+        "defense_reply": _replies(debate.defense_reply),
+        "prosecution_rebuttal": _replies(debate.prosecution_rebuttal),
+        "defense_response": _replies(debate.defense_response),
+        "mediation": (
+            [asdict(finding) for finding in result.mediation.findings]
+            if result.mediation is not None
+            else []
+        ),
+        # Questions for the whole case and the mediator's short case summary.
+        "mediation_open_questions": (
+            list(result.mediation.open_questions) if result.mediation is not None else []
+        ),
+        "mediation_summary": result.mediation.summary if result.mediation is not None else None,
+        "cited_evidence": _cited_evidence(result),
+    }
 
 
 def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, object]:
     row_id = _row_id(arguments)
-    from_cache = saved_review(row_id) is not None
-    result = run_review(row_id, store)
+    try:
+        saved = store.latest_review(row_id)
+    except STORE_ERRORS as error:
+        raise ToolExecutionError(f"Could not read saved reviews: {error}") from error
+    if saved is not None:  # reviewed before: no model calls
+        return {**saved, "from_saved_review": True}
 
-    return {
-        "alert_id": result.alert_id,
-        "from_cache": from_cache,
-        # Keep new citations readable even when the review comes from cache.
-        "cited_evidence": _cited_evidence(result),
-        "score": result.score,
-        "model_reasons": list(result.reasons),
-        "prosecution": [
-            {"claim": finding.claim, "evidence_ids": finding.evidence_ids}
-            for finding in result.debate.prosecution.findings
-        ],
-        "defense": [
-            {"claim": finding.claim, "evidence_ids": finding.evidence_ids}
-            for finding in result.debate.defense.findings
-        ],
-        "defense_reply": (
-            [
-                {
-                    "prosecution_finding": reply.prosecution_finding,
-                    "position": reply.position,
-                    "claim": reply.claim,
-                    "evidence_ids": reply.evidence_ids,
-                }
-                for reply in result.defense_reply.replies
-            ]
-            if result.defense_reply is not None
-            else []
-        ),
-        "mediation": (
-            [
-                {
-                    "prosecution_finding": finding.prosecution_finding,
-                    "outcome": finding.outcome,
-                    "assessment": finding.assessment,
-                    "evidence_ids": finding.evidence_ids,
-                    "open_questions": finding.open_questions,
-                }
-                for finding in result.mediation.findings
-            ]
-            if result.mediation is not None
-            else []
-        ),
-    }
+    from agents.service import review_alert
+
+    try:
+        result = review_alert(row_id, store=store)
+    except (
+        *STORE_ERRORS,
+        AnthropicAPIError,
+        GoogleAPIError,
+        ImportError,
+        LookupError,
+        RuntimeError,
+        ValueError,
+    ) as error:
+        raise ToolExecutionError(str(error)) from error
+
+    review = _review_document(row_id, result)
+    if not review["complete"]:
+        return {
+            **review,
+            "from_saved_review": False,
+            "warning": (
+                f"The review stopped at {review['failed_stage'] or 'an unknown stage'}, so it "
+                "is incomplete and has no mediator assessment. Only the turns that passed "
+                "validation are shown. It was not saved; asking again runs a new review."
+            ),
+        }
+    try:
+        store.add_review(review)
+    except STORE_ERRORS as error:
+        # The model calls are already spent: show the review, and say it was not kept.
+        return {
+            **review,
+            "from_saved_review": False,
+            "warning": f"The review is complete but could not be saved: {error}",
+        }
+    return {**review, "from_saved_review": False}
+
+
+def _get_review(store: Store, arguments: dict[str, object]) -> dict[str, object]:
+    row_id = _row_id(arguments)
+    try:
+        saved = store.latest_review(row_id)
+    except STORE_ERRORS as error:
+        raise ToolExecutionError(f"Could not read saved reviews: {error}") from error
+    if saved is None:
+        return {
+            "status": "not_reviewed",
+            "message": (
+                f"Alert {row_id} has no saved review. Ask the analyst before running "
+                "review_alert, which makes model calls."
+            ),
+        }
+    return {"status": "found", "review": saved}
 
 
 def _record_analyst_decision(
-    store: Store, current_analyst: Callable[[], str | None], arguments: dict[str, object]
-) -> dict[str, object]:
-    # The name comes from the app's session, never from the model: the model cannot record a
-    # decision under another analyst's name. The schema has no analyst parameter either.
+    store: Store, current_analyst: Callable[[], str | None], arguments: dict[str, object]) -> dict[str, object]:
+    # The name comes from the app's session, never from the model.
+    # This prevents the model from recording decisions under another analyst's name.
     analyst = current_analyst()
     if not analyst:
         raise ToolExecutionError(
             "No analyst is signed in, so the decision cannot be saved. Ask the analyst to "
-            "choose their name in the app first."
+            "sign in to the app first."
         )
     row_id = _row_id(arguments)
     decision = arguments.get("decision")
@@ -288,7 +362,7 @@ def _record_analyst_decision(
         saved = record_decision(row_id, str(decision), note, store, analyst=analyst)
     except STORE_ERRORS as error:
         raise ToolExecutionError(f"Could not save the decision: {error}") from error
-    except ValueError as error:  # e.g. a name no longer in config.ANALYSTS
+    except ValueError as error:
         raise ToolExecutionError(f"The decision was not saved: {error}") from error
     return {
         "status": "recorded",
@@ -449,9 +523,12 @@ def make_chat_tools(
         ChatTool(
             name="review_alert",
             description=(
-                "Run the full prosecution, defense, reply, and mediator review for one alert row_id. "
-                "The first review of an alert can make up to 18 additional model calls; later "
-                "calls for the same alert return the saved review (from_cache=true) at no cost."
+                "Run the full review of one alert row_id: independent prosecution and defense "
+                "reports, a two-round debate and the mediator's assessment. The first review of "
+                "an alert can make up to 18 additional model calls (more if a rejected debate "
+                "turn or mediator answer is asked again) and is saved when complete; "
+                "later calls return the saved review (from_saved_review=true) at no cost. If "
+                "complete is false, tell the analyst the review is incomplete and why."
             ),
             parameters={
                 "type": "object",
@@ -460,6 +537,22 @@ def make_chat_tools(
                 "additionalProperties": False,
             },
             execute=lambda arguments: _review_alert(store, arguments),
+        ),
+        ChatTool(
+            name="get_review",
+            description=(
+                "Read the saved review of one alert row_id: the reports, the debate, the "
+                "mediator's assessment and the evidence they cite, with when and with which "
+                "model it was made. Use it to answer questions about a review already done. "
+                "Makes no model calls and never starts a review."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {"row_id": {"type": "integer"}},
+                "required": ["row_id"],
+                "additionalProperties": False,
+            },
+            execute=lambda arguments: _get_review(store, arguments),
         ),
         ChatTool(
             name="search_regulations",

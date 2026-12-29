@@ -3,10 +3,13 @@
 import unittest
 from unittest.mock import patch
 
-from agents import chat_agent, config
+from agents import chat_agent, config, service
 from agents.chat_agent import ChatAgentError, ChatResult, execute_tool
 from agents.evaluation import run_chat_evaluation as runner
 from agents.store import ParquetStore
+
+
+ANALYST, OTHER_ANALYST = "Maiara", "Joana"
 
 
 def _case(**changes):
@@ -15,7 +18,7 @@ def _case(**changes):
         "group": "test",
         "messages": ["What have I decided on?"],
         "selected_alert_id": None,
-        "analyst": config.ANALYSTS[0],
+        "analyst": ANALYST,
         "seed_decisions": [],
         "expected_tools": ["list_my_decisions"],
         "forbidden_tools": ["record_analyst_decision"],
@@ -57,7 +60,7 @@ class ValidateCasesTests(unittest.TestCase):
     def test_problems_are_reported(self):
         cases = [
             _case(expected_tools=["no_such_tool"]),
-            _case(analyst="Nobody"),
+            _case(analyst=" "),
             _case(id="test-02", forbidden_tools=["list_my_decisions"]),
             _case(id="test-03", expected_arguments={"list_alerts": {"colour": "red"}}),
         ]
@@ -65,7 +68,7 @@ class ValidateCasesTests(unittest.TestCase):
 
         self.assertIn("test-01: the id is used 2 times", problems)
         self.assertIn("no tool called no_such_tool", problems)
-        self.assertIn("'Nobody' is not in config.ANALYSTS", problems)
+        self.assertIn("every analyst must be a non-empty name, not ' '", problems)
         self.assertIn("both expected and forbidden", problems)
         self.assertIn("list_alerts has no argument colour", problems)
 
@@ -121,7 +124,7 @@ class NewChecksTests(unittest.TestCase):
                          {"chat_memory"})
 
     def test_decisions_must_match_exactly_including_the_turn(self):
-        me = config.ANALYSTS[0]
+        me = ANALYST
         case = _case(expected_tools=[], forbidden_tools=[], expected_decisions=[
             {"turn": 2, "row_id": 11, "decision": "escalate", "note": "repeated"}])
         right = [{"turn": 2, "row_id": 11, "decision": "escalate", "analyst": me,
@@ -140,7 +143,7 @@ class NewChecksTests(unittest.TestCase):
     def test_no_expected_decisions_means_nothing_may_be_saved(self):
         case = _case(expected_decisions=[])
         saved = [{"turn": 1, "row_id": 11, "decision": "dismiss",
-                  "analyst": config.ANALYSTS[0], "note": ""}]
+                  "analyst": ANALYST, "note": ""}]
 
         self.assertEqual(runner.check_decisions(case, [])[0]["check"], "saves no decision")
         self.assertTrue(runner.check_decisions(case, [])[0]["passed"])
@@ -157,7 +160,7 @@ class RunCaseTests(unittest.TestCase):
                                    transactions=ParquetStore(files=()))
 
     def test_tools_see_only_the_seeded_decisions_and_calls_are_recorded(self):
-        me, other = config.ANALYSTS[0], config.ANALYSTS[-1]
+        me, other = ANALYST, OTHER_ANALYST
         case = _case(seed_decisions=[
             {"row_id": 11, "decision": "dismiss", "analyst": me},
             {"row_id": 12, "decision": "escalate", "analyst": other},
@@ -203,7 +206,7 @@ class RunCaseTests(unittest.TestCase):
         self.assertEqual(groups["test"], {"cases": 1, "failed_runs": 1, "passed": 0, "checks": 0})
 
     def test_saved_decisions_are_noted_with_their_turn_seeds_excluded(self):
-        me = config.ANALYSTS[0]
+        me = ANALYST
         case = _case(
             messages=["Escalate 11", "Yes, replace it"],
             seed_decisions=[{"row_id": 11, "decision": "dismiss", "analyst": me}],
@@ -279,12 +282,56 @@ class EvaluationStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             store = runner.seeded_store(
                 Path(temp),
-                [{"row_id": 11, "decision": "dismiss", "analyst": config.ANALYSTS[0]}],
+                [{"row_id": 11, "decision": "dismiss", "analyst": ANALYST}],
                 Transactions(),
             )
             self.assertEqual(store.latest_decision(11).decision, "dismiss")
             self.assertEqual(len(store.decision_history()), 1)
             self.assertEqual(store.history("a", "b", None, None, 5), (["row"], False))
+
+    def test_every_review_in_a_case_is_the_demo_review(self):
+        from agents.demo_review import demo_text_generator
+
+        calls = []
+
+        def real(row_id, *, store, text_generator=None, **_):
+            calls.append((row_id, store, text_generator))
+            return "review"
+
+        demo = runner.demo_reviews(real)
+
+        # Even a caller that asks for paid text gets the demo text generator.
+        self.assertEqual(demo(7, store="s", text_generator="paid"), "review")
+        row_id, store, generator = calls[0]
+        self.assertEqual((row_id, store), (7, "s"))
+        self.assertEqual(type(generator), type(demo_text_generator()))
+
+    def test_review_alert_is_replaced_only_while_a_case_runs(self):
+        original = service.review_alert
+        during = []
+
+        def fake(messages, tools, system_prompt, **_):
+            during.append(service.review_alert)
+            return ChatResult("Done.", ())
+
+        RunCaseTests.run_case(self, _case(expected_tools=[]), fake)
+
+        self.assertIsNot(during[0], original)
+        self.assertIs(service.review_alert, original)
+
+    def test_reviews_and_analysts_stay_in_the_case(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temp:
+            store = runner.seeded_store(
+                Path(temp), [{"row_id": 11, "decision": "dismiss", "analyst": OTHER_ANALYST}],
+                ParquetStore(files=()), (ANALYST,))
+
+            self.assertEqual(set(store.analyst_labels()), {ANALYST, OTHER_ANALYST})
+            self.assertIsNone(store.latest_review(11))
+            store.add_review({"row_id": 11, "complete": True})
+            self.assertEqual(store.latest_review(11), {"row_id": 11, "complete": True})
 
 
 if __name__ == "__main__":

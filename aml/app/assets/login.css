@@ -1,0 +1,71 @@
+/* Keep the public sign-in screen independent of the authenticated navigation. */
+.stApp:has(.login-brand) header[data-testid="stHeader"] { display: none; }
+.stApp:has(.login-brand) [data-testid="stMainBlockContainer"] {
+    padding: 0 1.25rem;
+    --bar: clamp(66px, 9svh, 92px);
+}
+.login-brand {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: .65em;
+    height: var(--bar);
+    padding-inline: 3.2vw;
+    font-size: clamp(18px, 2vw, 34px);
+    font-weight: 600;
+    letter-spacing: .35em;
+    background: #b08ae9;
+}
+.login-brand img { width: 1.75em; }
+.st-key-back_home {
+    position: fixed;
+    top: clamp(33px, 4.5svh, 46px);
+    right: 3.2vw;
+    transform: translateY(-50%);
+    z-index: 2;
+    width: fit-content !important;
+}
+.st-key-back_home button p { color: #2b2e35; font-weight: 600; font-size: clamp(.9rem, 1.2vw, 1.2rem); }
+.st-key-login_panel {
+    max-width: 430px;
+    margin: max(calc(var(--bar) + 2rem), calc(50svh - 14rem)) auto 3rem;
+}
+.st-key-login_panel h1 {
+    text-align: center;
+    margin: 0;
+    padding: 0;
+    font-size: clamp(2.1rem, 4vw, 2.85rem);
+    font-weight: 700;
+    letter-spacing: -.035em;
+}
+.st-key-login_panel h1 + p {
+    text-align: center;
+    font-size: 1.08rem;
+    color: #6b6678;
+    margin: .55rem 0 1.3rem;
+}
+.st-key-login_panel label p, .st-key-login_panel button[kind] p {
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+.st-key-login_panel [data-testid="stTextInputRootElement"] { border-color: #c9c4d2; min-height: 46px; }
+.st-key-login_panel [data-testid="stTextInputRootElement"]:focus-within { border-color: #6b3fde; }
+.st-key-login_panel .reset-link {
+    display: block;
+    text-align: right;
+    color: #6b3fde;
+    font-weight: 600;
+    text-decoration: none;
+    margin: -.4rem 0 .45rem;
+}
+.st-key-login_panel .reset-link:hover { text-decoration: underline; }
+.st-key-login_panel [data-testid="stFormSubmitButton"] button { min-height: 50px; border-radius: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+    .st-key-login_panel { animation: login-enter .3s ease-out; }
+    @keyframes login-enter {
+        from { opacity: 0; transform: translateY(7px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+}

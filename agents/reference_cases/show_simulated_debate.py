@@ -104,9 +104,11 @@ def _simulated_generator(context: CaseContext, legal_ids: dict[str, str]):  # Cr
                             "outcome": "partially_supported",  # Support the observed pattern but qualify the larger inference.
                             "assessment": "The cited records support the timing and account-link pattern described by prosecution. The defense correctly notes that the records do not establish criminal proceeds, knowledge, or a concealment purpose. The evidence supports further review, not a conclusion that money laundering occurred.",  # Compare both positions against original facts.
                             "evidence_ids": prosecution_ids,  # Cite only original transaction and legal evidence.
-                            "open_questions": ["What is the documented purpose and source of the transferred funds?"],  # Make unresolved facts clear.
+                            "open_questions": [],  # Case-wide questions go once at the top level.
                         }  # Finish the assessment.
                     ],  # Finish the mediation findings.
+                    "open_questions": ["What is the documented purpose and source of the transferred funds?"],  # Make unresolved facts clear.
+                    "summary": "The evidence supports the observed pattern, but not the inference that it shows laundering. The purpose and source of the funds remain open, and the decision to act belongs to the analyst.",  # Give the analyst a case-level view.
                 }  # Finish the mediation object.
             )  # Serialize the simulated mediation.
         if "responding to Defense" in system_prompt or "giving the final response" in system_prompt:
@@ -200,12 +202,18 @@ def main() -> None:  # Run and print the offline legally contextualized example.
     for finding in result.mediation.findings:  # Visit every prosecution finding assessed by the mediator.
         print(f"\nAssessment of prosecution finding {finding.prosecution_finding} ({finding.outcome})")  # Show target and outcome.
         print(finding.assessment)  # Show how the mediator compared the arguments and original evidence.
+        if finding.debate:
+            print(finding.debate)
         print("Cited sources:")  # Label the mediator's original-evidence citations.
         for evidence_id in finding.evidence_ids:  # Resolve each mediator citation.
             item = evidence_by_id[evidence_id]  # Get the cited case evidence.
             print(f"- {item.reference}: {item.description}")  # Show source provenance.
         for question in finding.open_questions:  # Show what remains unknown.
             print(f"Open question: {question}")  # Display an unresolved evidence gap.
+    for question in result.mediation.open_questions:  # Show questions for the whole case.
+        print(f"Case open question: {question}")  # Display a case-level evidence gap.
+    print("\n=== MEDIATOR SUMMARY ===")  # Mark the case-level synthesis.
+    print(result.mediation.summary)  # Show the mediator's view of the whole case.
 
 
 if __name__ == "__main__":  # Avoid running the demo when another module imports it.

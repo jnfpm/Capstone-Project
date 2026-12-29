@@ -13,7 +13,7 @@ import json
 import sys
 from contextlib import nullcontext
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -62,7 +62,7 @@ def saved_reports(case, context, run_id):
 def evaluate(case, context, initial, run_id):
     """Use the real debate and its existing per-turn traces. Never call the Mediator."""
     name = f"debate-evaluation-{case}"
-    session = datetime.now(timezone.utc).strftime("debate-%Y%m%d-%H%M%S-%f")
+    session = datetime.now(UTC).strftime("debate-%Y%m%d-%H%M%S-%f")
     print("Langfuse trace:", name, "| Session:", session, flush=True)
     # In replay mode, supply the saved reports only for this single CLI run.
     # The orchestrator still builds, calls and validates each debate turn normally.

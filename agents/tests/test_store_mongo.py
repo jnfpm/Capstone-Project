@@ -1,19 +1,20 @@
-"""The MongoDB store, against a real database: only with MONGODB_URI set, so a fresh clone and
-CI skip it. It uses its own database, emptied before and after, never the app's "clear"."""
+"""Opt-in integration tests. Only run against a disposable clear_test database."""
 
 import os
 
 import pandas as pd
 import pytest
 from conftest import ALICE, ANALYST, BOB, NOON, ROWS, alert
+from test_store import review
 
 from agents.decisions import UNKNOWN_ANALYST, latest_decision, record_decision
 from agents.store import MongoStore, to_mongo
 
-URI = os.getenv("MONGODB_URI", "")  # config.py has loaded .env; conftest.py emptied only config's
+# Only opt in with a disposable test instance. The shared URI may also reach clear_test.
+URI = os.getenv("MONGODB_URI", "") if os.getenv("RUN_MONGO_TESTS") == "1" else ""
 DATABASE = "clear_test"
-COLLECTIONS = ("transactions", "analyst_decisions", "counters")
-pytestmark = pytest.mark.skipif(not URI, reason="MONGODB_URI is not set")
+COLLECTIONS = ("transactions", "analyst_decisions", "reviews", "counters")
+pytestmark = pytest.mark.skipif(not URI, reason="Requires RUN_MONGO_TESTS=1 and MONGODB_URI")
 
 WINDOW = (NOON - pd.Timedelta(hours=48), NOON)
 
@@ -30,9 +31,13 @@ def mongo():
     store.transactions.insert_many(
         [{"row_id": row["row_id"], **to_mongo(row)} for row in ROWS]  # as load_transactions.py
     )
-    yield store
-    clear(store)
-    store.client.close()
+    user_id = store.users.insert_one({"analyst_label": ANALYST}).inserted_id
+    try:
+        yield store
+    finally:
+        store.users.delete_one({"_id": user_id})
+        clear(store)
+        store.client.close()
 
 
 def test_the_alert_transaction_is_found_by_row_id(mongo, parquet_store):
@@ -109,3 +114,15 @@ def test_the_alert_list_gets_each_alerts_newest_decision_in_one_read(mongo):
     record_decision(2, "dismiss", "", mongo, analyst=ANALYST)
 
     assert mongo.current_decisions() == {1: "escalate", 2: "dismiss"}
+
+
+def test_a_saved_review_reads_back_unchanged_and_the_newest_is_current(mongo, parquet_store):
+    assert mongo.latest_review(1) is None
+
+    for store in (mongo, parquet_store):
+        store.add_review(review(1, "supported"))
+        store.add_review(review(1, "not_supported"))
+
+    assert mongo.latest_review(1) == review(1, "not_supported")
+    assert mongo.latest_review(1) == parquet_store.latest_review(1)  # both stores agree
+    assert mongo.reviews.count_documents({"row_id": 1}) == 2  # the earlier review stays

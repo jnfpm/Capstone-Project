@@ -7,7 +7,9 @@ From the repository root:
 
 The first command lists eligible alerts from the saved test alerts. The second
 re-scores that alert with the saved bundle, retrieves its source transactions,
-and sends the evidence through both reviewers, one defense reply and the mediator.
+and generates two independent reports. Defense replies first, then Prosecution
+responds. Defense replies again only if points remain open. The mediator
+assesses the case only when the debate finishes without errors.
 Use --no-mediate to request only the two independent reviews.
 """
 
@@ -57,6 +59,7 @@ def print_report(title: str, report: object) -> None:
 def review(row_id: int, *, mediate: bool = True) -> None:
     """Score one row and pass its supported case evidence to the reviewers."""
     # Import here so --help and --list-alerts do not need the provider SDKs.
+    from agents import tracing
     from agents.service import review_alert
     from agents.store import make_store
 
@@ -65,7 +68,23 @@ def review(row_id: int, *, mediate: bool = True) -> None:
         f"Preparing alert {row_id}; requesting {workflow}...",
         flush=True,
     )
-    result = review_alert(row_id, store=make_store(), mediate=mediate)
+    # Like the app, send one Langfuse trace per review when the keys are set.
+    # A failed step then shows where it stopped and the type of error.
+    tracing.enable()
+    try:
+        with tracing.request_trace(
+            "agent-review", session_id=None, input={"row_id": row_id, "mediate": mediate}
+        ) as trace:
+            result = review_alert(row_id, store=make_store(), mediate=mediate)
+            trace.update(metadata={
+                "stop_reason": result.debate.stop_reason,
+                "failed_stage": result.debate.failed_stage,
+                "mediated": result.mediation is not None,
+            })
+    finally:
+        tracing.flush()
+    if trace.trace_id:
+        print(f"Langfuse trace: {trace.trace_id}")
     print(f"Alert {result.alert_id} | model score: {result.score:.6f}")
     if result.reasons:
         print("Model explanation (signals, not proof):")
@@ -87,6 +106,8 @@ def review(row_id: int, *, mediate: bool = True) -> None:
                 print(f"   Evidence: {', '.join(reply.evidence_ids)}")
     if debate.stop_reason:
         print(f"\nRounds completed: {debate.rounds_completed} | Stop: {debate.stop_reason}")
+    if debate.failed_stage == "mediator":
+        raise SystemExit("The mediator failed twice. The debate above is kept, with no assessment.")
     if debate.failed_stage:
         raise SystemExit(f"Incomplete debate at {debate.failed_stage}. Mediation skipped.")
     if result.mediation is not None:
@@ -96,9 +117,16 @@ def review(row_id: int, *, mediate: bool = True) -> None:
                 f"{finding.prosecution_finding}. {finding.outcome}: "
                 f"{finding.assessment}"
             )
+            if finding.debate:
+                print(f"   {finding.debate}")
             print(f"   Evidence: {', '.join(finding.evidence_ids)}")
             for question in finding.open_questions:
                 print(f"   Open question: {question}")
+        if result.mediation.open_questions:
+            print("\nOPEN QUESTIONS FOR THE CASE")
+            for question in result.mediation.open_questions:
+                print(f"- {question}")
+        print(f"\nMEDIATOR SUMMARY\n{result.mediation.summary}")
 
 
 def main() -> None:
@@ -117,7 +145,7 @@ def main() -> None:
     choice.add_argument(
         "--row-id",
         type=int,
-        help="review this prepared transaction row (up to 20 API calls by default)",
+        help="review this prepared transaction row (up to 24 API calls by default)",
     )
     parser.add_argument(
         "--no-mediate",

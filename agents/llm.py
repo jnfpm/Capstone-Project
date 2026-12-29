@@ -1,4 +1,4 @@
-"""Call the configured language model and validate its structured report."""
+"""Generate and parse structured reports, debate turns and mediator assessments."""
 
 import json
 from collections.abc import Callable, Sequence
@@ -7,7 +7,6 @@ from dataclasses import asdict, replace
 from agents import config, tracing
 from agents.case_context import compact_records
 from agents.contracts import (
-    MEDIATION_JSON_SCHEMA,
     REPORT_JSON_SCHEMA,
     REPLY_JSON_SCHEMA,
     REBUTTAL_JSON_SCHEMA,
@@ -20,6 +19,10 @@ from agents.contracts import (
     ReplyFinding,
     MediatorFinding,
     MediatorResolution,
+    debate_record,
+    mediation_json_schema,
+    pending_findings,
+    unrebutted_objections,
     validate_reply,
     validate_report,
     validate_mediation,
@@ -246,7 +249,7 @@ def generate_defense_reply(
     *,
     text_generator: TextGenerator | None = None,
 ) -> DefenseReply:
-    """Make one reply call, with no editing call, retry loop or further round."""
+    """Generate the opening Defense reply in one call. Later turns use generate_followup."""
     # Stop before spending a call if either initial report is invalid.
     if prosecution.agent != "prosecution" or defense.agent != "defense":
         raise ValueError("debate requires prosecution and defense reports in that order.")
@@ -305,6 +308,19 @@ def _generate_turn(speaker, system, prompt, citations, text_generator):
     return turn(agent=speaker, replies=citations.restore(replies))
 
 
+def _numbered_findings(named: dict) -> list:
+    """Turn {"finding_2": {...}} into [{"prosecution_finding": 2, ...}]."""
+    findings = []
+    for key, item in named.items():
+        number = key.removeprefix("finding_")
+        if key == number or not number.isdigit() or not isinstance(item, dict):
+            raise ValueError(f"Mediator finding key {key!r} is invalid.")
+        if "prosecution_finding" in item:
+            raise ValueError(f"Mediator finding {key} must not repeat its number.")
+        findings.append({"prosecution_finding": int(number), **item})
+    return findings
+
+
 def generate_mediator_resolution(
     evidence: Sequence[Evidence],
     prosecution: AgentReport,
@@ -315,12 +331,23 @@ def generate_mediator_resolution(
     response: DefenseReply | None = None,
     stop_reason: str | None = None,
     text_generator: TextGenerator | None = None,
+    rejected: str | None = None,
 ) -> MediatorResolution:
-    """Assess every prosecution finding against both positions and original evidence."""
+    """Assess every prosecution finding against both positions and original evidence.
+
+    rejected is the validation error of the previous answer, when this is a retry.
+    """
     # Validate all inputs before sending arguments to another model call.
     validate_report(prosecution, evidence)
     validate_report(defense, evidence)
     validate_reply(reply, prosecution, evidence)
+    # Points still open after the rebuttal that the final defense turn skipped.
+    unanswered = set()
+    if rebuttal is not None and response is not None:
+        answered = {item.prosecution_finding for item in response.replies}
+        unanswered = pending_findings(reply, rebuttal, evidence) - answered
+    # Defense objections the rebuttal skipped (validation run 3254461 v4).
+    unrebutted = unrebutted_objections(reply, rebuttal) if rebuttal is not None else set()
     citations = _Citations(evidence, compact=text_generator is None)
     prompt = build_mediator_prompt(
         citations.for_prompt(prosecution), citations.for_prompt(defense),
@@ -328,20 +355,33 @@ def generate_mediator_resolution(
         citations.for_prompt(rebuttal) if rebuttal else None,
         citations.for_prompt(response) if response else None,
         stop_reason,
+        unanswered=unanswered,
+        unrebutted=unrebutted,
+        rejected=rejected,
     )
     if text_generator is not None:
-        response = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)
+        answer = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)
     else:
-        response = _generate_text(
-            MEDIATOR_SYSTEM_PROMPT, prompt, json_schema=MEDIATION_JSON_SCHEMA
+        # One required key per finding, so no finding can be left out.
+        answer = _generate_text(
+            MEDIATOR_SYSTEM_PROMPT, prompt,
+            json_schema=mediation_json_schema(len(prosecution.findings)),
         )
 
     try:
-        payload = json.loads(response)
+        payload = json.loads(answer)
     except json.JSONDecodeError as error:
         raise ValueError("The mediator response was not valid JSON.") from error
-    if not isinstance(payload, dict) or set(payload) != {"agent", "findings"}:
-        raise ValueError("The mediator response must contain agent and findings.")
+    if not isinstance(payload, dict) or set(payload) != {
+        "agent", "findings", "open_questions", "summary"
+    }:
+        raise ValueError(
+            "The mediator response must contain agent, findings, open_questions and summary."
+        )
+    # The model answers with named keys (finding_1, ...); scripted answers may
+    # still use the numbered list. Both become the same list here.
+    if isinstance(payload["findings"], dict):
+        payload["findings"] = _numbered_findings(payload["findings"])
     if payload["agent"] != "mediator" or not isinstance(payload["findings"], list):
         raise ValueError("The mediator response requires agent='mediator' and a findings list.")
 
@@ -364,8 +404,23 @@ def generate_mediator_resolution(
             raise ValueError(f"Mediator finding {number} evidence_ids must be strings.")
         if not isinstance(item["open_questions"], list):
             raise ValueError(f"Mediator finding {number} open_questions must be a list.")
-        findings.append(MediatorFinding(**item))
+        # The debate sentence comes from the recorded positions, not from the model.
+        findings.append(MediatorFinding(
+            **item,
+            debate=debate_record(item.get("prosecution_finding"), reply, rebuttal, response),
+        ))
 
-    resolution = MediatorResolution(agent="mediator", findings=citations.restore(findings))
+    if not isinstance(payload["summary"], str):
+        raise ValueError("The mediator summary must be text.")
+    if not isinstance(payload["open_questions"], list) or not all(
+        isinstance(value, str) for value in payload["open_questions"]
+    ):
+        raise ValueError("The mediator open_questions must be a list of strings.")
+    resolution = MediatorResolution(
+        agent="mediator",
+        findings=citations.restore(findings),
+        open_questions=payload["open_questions"],
+        summary=payload["summary"],
+    )
     validate_mediation(resolution, prosecution, defense, reply, evidence)
     return resolution

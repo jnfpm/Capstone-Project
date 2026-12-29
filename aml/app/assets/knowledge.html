@@ -1,0 +1,62 @@
+<div id="clear-about">
+  <section id="aml-hub">
+    <h1>AML Knowledge Hub</h1>
+    <div class="hub-tabs" role="group" aria-label="Knowledge Hub sections">
+      <button aria-pressed="true" aria-controls="patterns">AML Typologies</button>
+      <button aria-pressed="false" aria-controls="library">Regulatory Library</button>
+    </div>
+    <div id="patterns">
+      <div id="catalogue">
+        <div class="hub-row">
+          <h2>Explore 8 transaction patterns</h2>
+          <input type="search" placeholder="Search typologies" aria-label="Search typologies" maxlength="80">
+        </div>
+        <p>Choose a pattern to follow a fictional example. A pattern alone does not establish money laundering.</p>
+        <div class="hub-grid"></div>
+        <p id="no-results" role="status" hidden>No matching patterns. Try another name or clear the search.</p>
+      </div>
+      <div id="simulation" hidden>
+        <div class="hub-row">
+          <button id="back">← All typologies</button>
+          <div class="hub-nav"><button id="previous">← Previous</button><button id="next">Next →</button></div>
+        </div>
+        <h2 tabindex="-1"></h2>
+        <p id="summary"></p>
+        <div class="hub-layout">
+          <div>
+            <div class="hub-stage">
+              <strong>Simulated example</strong>
+              <div id="diagram"></div>
+              <div class="hub-controls">
+                <button id="play">Play</button>
+                <button id="replay">↻ Replay</button>
+                <button id="prev-step" aria-label="Previous transfer">←</button>
+                <button id="next-step" aria-label="Next transfer">→</button>
+              </div>
+            </div>
+            <p class="hub-note">Each letter represents an account. Dashed arrows show upcoming transfers.</p>
+          </div>
+          <div>
+            <div id="transfer" aria-live="polite" aria-atomic="true"></div>
+            <h3>What to check</h3>
+            <p id="check"></p>
+            <h3>Limits of the evidence</h3>
+            <p id="limit"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="library" hidden>
+      <h2>Regulatory Library</h2>
+      <p>A curated collection of European legislation and regulatory guidance on anti-money laundering and counter-terrorist financing.</p>
+      <div class="hub-grid">
+        <a href="{{eu_2015_849_2021}}"><small>Consolidated · 30 Jun 2021</small><strong>Directive (EU) 2015/849</strong>EU framework for customer due diligence, record keeping and reporting suspicious activity.<span>EUR-Lex ↗</span></a>
+        <a href="{{eu_2015_849}}"><small>Consolidated · 30 Dec 2024</small><strong>Directive (EU) 2015/849</strong>Later version of the same directive, incorporating amendments through December 2024.<span>EUR-Lex ↗</span></a>
+        <a href="{{eu_2018_1673}}"><small>Adopted · 23 Oct 2018</small><strong>Directive (EU) 2018/1673</strong>Criminal offences and sanctions relating to money laundering.<span>EUR-Lex ↗</span></a>
+        <a href="{{eba_gl_2021_02_2023_03}}"><small>Amended by EBA/GL/2023/03</small><strong>EBA/GL/2021/02</strong>Guidance on assessing money laundering and terrorist financing risks and tailoring customer checks.<span>EBA · PDF ↗</span></a>
+        <a href="{{eu_2023_1113}}"><small>Adopted · 31 May 2023</small><strong>Regulation (EU) 2023/1113</strong>Information that accompanies transfers of funds and certain crypto-assets.<span>EUR-Lex ↗</span></a>
+        <a href="{{eu_2024_1624}}"><small>Published · 19 Jun 2024</small><strong>Regulation (EU) 2024/1624</strong>EU rules for preventing money laundering and terrorist financing. Generally applicable from July 2027.<span>EUR-Lex ↗</span></a>
+      </div>
+    </div>
+  </section>
+</div>

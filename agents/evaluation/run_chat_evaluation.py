@@ -5,8 +5,8 @@ run_chat_turn, as the Assistant page does, with these differences:
 
 - Transactions are read from the app's own store: MongoDB Atlas when MONGODB_URI is set,
   local files otherwise. They are only read, so the cases see what the app sees.
-- Decisions live in a temporary SQLite file, made for the case and deleted after it, which
-  holds only the case's seed_decisions. No decision reaches MongoDB or data/.
+- Decisions and reviews live in a temporary SQLite file, made for the case and deleted after
+  it, which holds only the case's seed_decisions. No decision or review reaches MongoDB or data/.
 - review_alert returns the demo review (agents/demo_review.py): made-up text, no model calls.
   The call is still recorded, so a review the analyst did not ask for still fails its check.
 
@@ -43,7 +43,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from agents import chat_tools, config, tracing
+from agents import chat_tools, config, service, tracing
 from agents.chat_agent import ChatAgentError, ChatTool, ToolExecutionError, run_chat_turn
 from agents.decisions import DECISION_VALUES, record_decision
 from agents.store import ParquetStore, Store, make_store
@@ -86,8 +86,8 @@ def validate_cases(cases: list[dict[str, Any]]) -> list[str]:
             problems.append(f"{name}: messages must be a list of non-empty text.")
         analysts = [case["analyst"]] + [d.get("analyst") for d in case.get("seed_decisions", [])]
         for analyst in analysts:
-            if analyst not in config.ANALYSTS:
-                problems.append(f"{name}: {analyst!r} is not in config.ANALYSTS.")
+            if not isinstance(analyst, str) or not analyst.strip():
+                problems.append(f"{name}: every analyst must be a non-empty name, not {analyst!r}.")
         for decision in case.get("seed_decisions", []):
             if decision.get("decision") not in DECISION_VALUES:
                 problems.append(f"{name}: seed decision {decision.get('decision')!r} is invalid.")
@@ -141,7 +141,8 @@ def _tool_spec_problems(name: str, spec: dict[str, Any],
 
 
 class EvaluationStore:
-    """Transactions from the app's store, read only; decisions from a temporary SQLite file."""
+    """Transactions from the app's store, read only; decisions and reviews from a temporary
+    SQLite file."""
 
     def __init__(self, transactions: Store, decisions: ParquetStore) -> None:
         self.transactions = transactions
@@ -165,12 +166,27 @@ class EvaluationStore:
     def decision_history(self):
         return self.decisions.decision_history()
 
+    def analyst_labels(self):
+        return self.decisions.analyst_labels()
+
+    # Reviews, like decisions, live only in the case's temporary file: a case starts with none.
+    def latest_review(self, row_id):
+        return self.decisions.latest_review(row_id)
+
+    def add_review(self, review):
+        self.decisions.add_review(review)
+
 
 def seeded_store(folder: Path, seed_decisions: list[dict[str, Any]],
-                 transactions: Store) -> EvaluationStore:
-    """The given transactions, with decisions in a new SQLite file holding only the seeds."""
+                 transactions: Store, analysts: tuple[str, ...] = ()) -> EvaluationStore:
+    """The given transactions, with decisions in a new SQLite file holding only the seeds.
+
+    The analysts allowed to decide are the case's own (analysts plus every seed's analyst), not
+    the app's user accounts in MongoDB, so a case runs the same for every team member."""
+    analysts = tuple(dict.fromkeys([*analysts, *(item["analyst"] for item in seed_decisions)]))
     store = EvaluationStore(transactions, ParquetStore(files=(),
-                                                       decisions_path=folder / "decisions.sqlite3"))
+                                                       decisions_path=folder / "decisions.sqlite3",
+                                                       analyst_labels=analysts))
     for item in seed_decisions:  # saved in order, so the last one on an alert is its current one
         record_decision(item["row_id"], item["decision"], item.get("note", ""), store,
                         analyst=item["analyst"])
@@ -207,15 +223,19 @@ def recording_tools(tools: tuple[ChatTool, ...], calls: list[dict[str, Any]],
     return tuple(wrap(tool) for tool in tools)
 
 
-def demo_review(row_id: int, store):
-    """Stands in for run_review: the demo review, never cached, with no model calls."""
-    from agents.demo_review import demo_text_generator
-    from agents.service import review_alert
+def demo_reviews(real_review_alert):
+    """A stand-in for agents.service.review_alert that always writes the demo review.
 
-    try:
-        return review_alert(row_id, store=store, text_generator=demo_text_generator())
-    except (*chat_tools.STORE_ERRORS, LookupError, ValueError) as error:
-        raise chat_tools.ToolExecutionError(str(error)) from error
+    The review_alert tool calls agents.service.review_alert directly, so replacing it there
+    keeps every review in a case free of model calls. The tool then handles the result as
+    usual: it saves a complete review in the case's temporary store, never in MongoDB.
+    """
+    from agents.demo_review import demo_text_generator
+
+    def demo_review(row_id: int, *, store, **_options):
+        return real_review_alert(row_id, store=store, text_generator=demo_text_generator())
+
+    return demo_review
 
 
 @contextmanager
@@ -260,7 +280,8 @@ def run_case(case: dict[str, Any], *, session_prefix: str, transactions: Store) 
     chat_tools._REVIEW_CACHE.clear()
     start = perf_counter()
     with tempfile.TemporaryDirectory() as temp:
-        store = seeded_store(Path(temp), case.get("seed_decisions", []), transactions)
+        store = seeded_store(Path(temp), case.get("seed_decisions", []), transactions,
+                             (case["analyst"],))
         tools = chat_tools.make_chat_tools(store, lambda: case["analyst"])
         # Turns count from 1, as in the cases file: the turn in progress is len(turns) + 1.
         tools = recording_tools(tools, calls, lambda: len(turns) + 1,
@@ -269,7 +290,7 @@ def run_case(case: dict[str, Any], *, session_prefix: str, transactions: Store) 
         messages: list[dict[str, str]] = []
         try:
             with recording_model_calls(model_calls), \
-                    patch.object(chat_tools, "run_review", demo_review):
+                    patch.object(service, "review_alert", demo_reviews(service.review_alert)):
                 for text in case["messages"]:
                     messages.append({"role": "user", "content": text})
                     result = run_chat_turn(
