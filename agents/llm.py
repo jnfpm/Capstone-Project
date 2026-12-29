@@ -20,6 +20,7 @@ from agents.contracts import (
     ReplyFinding,
     MediatorFinding,
     MediatorResolution,
+    debate_record,
     pending_findings,
     unrebutted_objections,
     validate_reply,
@@ -341,14 +342,14 @@ def generate_mediator_resolution(
         unrebutted=unrebutted,
     )
     if text_generator is not None:
-        response = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)
+        answer = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)
     else:
-        response = _generate_text(
+        answer = _generate_text(
             MEDIATOR_SYSTEM_PROMPT, prompt, json_schema=MEDIATION_JSON_SCHEMA
         )
 
     try:
-        payload = json.loads(response)
+        payload = json.loads(answer)
     except json.JSONDecodeError as error:
         raise ValueError("The mediator response was not valid JSON.") from error
     if not isinstance(payload, dict) or set(payload) != {
@@ -379,7 +380,11 @@ def generate_mediator_resolution(
             raise ValueError(f"Mediator finding {number} evidence_ids must be strings.")
         if not isinstance(item["open_questions"], list):
             raise ValueError(f"Mediator finding {number} open_questions must be a list.")
-        findings.append(MediatorFinding(**item))
+        # The debate sentence comes from the recorded positions, not from the model.
+        findings.append(MediatorFinding(
+            **item,
+            debate=debate_record(item.get("prosecution_finding"), reply, rebuttal, response),
+        ))
 
     if not isinstance(payload["summary"], str):
         raise ValueError("The mediator summary must be text.")

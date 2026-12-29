@@ -202,6 +202,8 @@ def main() -> None:  # Run and print the offline legally contextualized example.
     for finding in result.mediation.findings:  # Visit every prosecution finding assessed by the mediator.
         print(f"\nAssessment of prosecution finding {finding.prosecution_finding} ({finding.outcome})")  # Show target and outcome.
         print(finding.assessment)  # Show how the mediator compared the arguments and original evidence.
+        if finding.debate:
+            print(finding.debate)
         print("Cited sources:")  # Label the mediator's original-evidence citations.
         for evidence_id in finding.evidence_ids:  # Resolve each mediator citation.
             item = evidence_by_id[evidence_id]  # Get the cited case evidence.

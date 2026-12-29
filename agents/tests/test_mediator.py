@@ -21,6 +21,7 @@ from agents.contracts import (
     MediatorResolution,
     ProsecutionRebuttal,
     ReplyFinding,
+    debate_record,
     validate_mediation,
 )
 from agents.llm import generate_mediator_resolution
@@ -74,7 +75,7 @@ class MediatorTests(unittest.TestCase):
                 )
             ],
             open_questions=["Who owns the accounts?"],
-            summary="The transfer is recorded, but its broader meaning is unresolved.",
+            summary="The transfer is recorded. Its broader meaning is unresolved.",
         )
 
     def test_accepts_inconclusive_outcome_with_an_open_question(self):
@@ -153,7 +154,7 @@ class MediatorTests(unittest.TestCase):
                         }
                     ],
                     "open_questions": ["Who owns the accounts?"],
-                    "summary": "The transfer is supported; the allegation is not resolved.",
+                    "summary": "The transfer is supported. The allegation is not resolved.",
                 }
             )
 
@@ -168,7 +169,7 @@ class MediatorTests(unittest.TestCase):
         self.assertEqual(result.findings[0].outcome, "inconclusive")
         self.assertEqual(result.open_questions, ["Who owns the accounts?"])
         self.assertEqual(
-            result.summary, "The transfer is supported; the allegation is not resolved."
+            result.summary, "The transfer is supported. The allegation is not resolved."
         )
         self.assertIn("Do not decide guilt", captured["system"])
         self.assertIn("Prosecution arguments (not evidence)", captured["user"])
@@ -200,7 +201,7 @@ class MediatorTests(unittest.TestCase):
                 "assessment": "Recorded.", "evidence_ids": ["tx-1"], "open_questions": [],
             }],
             "open_questions": [],
-            "summary": "Supported.",
+            "summary": "The finding is supported. Nothing remains open.",
         }
         for missing in ("summary", "open_questions"):
             with self.subTest(missing=missing):
@@ -224,7 +225,7 @@ class MediatorTests(unittest.TestCase):
                     "assessment": "Recorded.", "evidence_ids": ["tx-1"], "open_questions": [],
                 }],
                 "open_questions": [],
-                "summary": "Supported.",
+                "summary": "The finding is supported. Nothing remains open.",
             })
 
         generate_mediator_resolution(
@@ -259,16 +260,23 @@ class MediatorTests(unittest.TestCase):
                     for n in (1, 2, 3)
                 ],
                 "open_questions": [],
-                "summary": "Open.",
+                "summary": "The findings stay open. Defense did not answer two of them.",
             })
 
-        generate_mediator_resolution(
+        resolution = generate_mediator_resolution(
             self.evidence, prosecution, self.defense, self.reply,
             text_generator=fake_generator,
         )
-        self.assertIn("If Defense did not address a finding, say so", captured["system"])
-        self.assertIn("Use the recorded positions", captured["system"])
+        self.assertIn("its silence is not agreement", captured["system"])
         self.assertIn("Findings the defense reply did not address: 2, 3.", captured["user"])
+        self.assertEqual(
+            [finding.debate for finding in resolution.findings],
+            [
+                "Debate: Defense qualified it; Prosecution had no rebuttal turn.",
+                "Debate: Defense did not address it; Prosecution had no rebuttal turn.",
+                "Debate: Defense did not address it; Prosecution had no rebuttal turn.",
+            ],
+        )
 
         captured.clear()
         generate_mediator_resolution(
@@ -309,14 +317,23 @@ class MediatorTests(unittest.TestCase):
                     for n in (1, 2, 3)
                 ],
                 "open_questions": [],
-                "summary": "Supported.",
+                "summary": "The finding is supported. Nothing remains open.",
             })
 
-        generate_mediator_resolution(
+        resolution = generate_mediator_resolution(
             self.evidence, prosecution, self.defense, reply,
             rebuttal=rebuttal, text_generator=fake_generator,
         )
-        self.assertIn("never that it maintained it", captured["system"])
+        # The debate sentence is written by the code, so it cannot say "maintained".
+        self.assertEqual(
+            [finding.debate for finding in resolution.findings],
+            [
+                "Debate: Defense qualified it; Prosecution revised it.",
+                "Debate: Defense agreed; Prosecution did not reply.",
+                "Debate: Defense qualified it; Prosecution did not reply to the objection.",
+            ],
+        )
+        self.assertIn("do not restate who agreed", captured["system"])
         self.assertIn("never more than four", captured["system"])
         self.assertIn(
             "Findings the prosecution rebuttal did not reply to: 2, 3.", captured["user"]
@@ -333,6 +350,34 @@ class MediatorTests(unittest.TestCase):
         )
         self.assertNotIn("rebuttal did not reply to", captured["user"])
 
+    def test_debate_record_reports_every_recorded_position(self):
+        reply = DefenseReply("defense", [
+            ReplyFinding(1, "qualify", "a", ["tx-1"]),
+            ReplyFinding(2, "agree", "b", ["tx-1"]),
+            ReplyFinding(3, "disagree", "c", ["tx-1"]),
+        ])
+        rebuttal = ProsecutionRebuttal("prosecution", [
+            ReplyFinding(1, "revise", "d", ["tx-1"]),
+            ReplyFinding(3, "withdraw", "e", ["tx-1"]),
+            ReplyFinding(4, "maintain", "f", ["tx-1"]),
+        ])
+        response = DefenseReply("defense", [ReplyFinding(1, "agree", "g", ["tx-1"])])
+        cases = {
+            1: "Debate: Defense qualified it, then agreed in its final response; Prosecution revised it.",
+            2: "Debate: Defense agreed; Prosecution did not reply.",
+            3: "Debate: Defense disagreed; Prosecution withdrew it.",
+            4: "Debate: Defense did not address it; Prosecution maintained it.",
+            5: "Debate: Defense did not address it; Prosecution did not reply.",
+        }
+        for number, expected in cases.items():
+            with self.subTest(finding=number):
+                self.assertEqual(debate_record(number, reply, rebuttal, response), expected)
+        final = DefenseReply("defense", [ReplyFinding(3, "qualify", "h", ["tx-1"])])
+        self.assertEqual(
+            debate_record(3, reply, rebuttal, final),
+            "Debate: Defense disagreed, then qualified in its final response; Prosecution withdrew it.",
+        )
+
     def _answer_for_one(self):
         return json.dumps({
             "agent": "mediator",
@@ -341,7 +386,7 @@ class MediatorTests(unittest.TestCase):
                 "assessment": "Recorded.", "evidence_ids": ["tx-1"], "open_questions": [],
             }],
             "open_questions": [],
-            "summary": "Supported.",
+            "summary": "The finding is supported. Nothing remains open.",
         })
 
     def test_mediated_entrypoint_keeps_debate_and_resolution_separate(self):
@@ -393,6 +438,19 @@ class MediatorTests(unittest.TestCase):
         self.assertIs(result.debate, debate)
         self.assertIs(result.mediation, self.resolution)
         self.assertIsNone(result.debate.failed_stage)
+
+    def test_summary_outside_two_to_four_sentences_is_retried(self):
+        # Validation run 3519372 v5 returned "x"; run 3271585 returned five sentences.
+        for summary in ("x", "One. Two. Three. Four. Five."):
+            with self.subTest(summary=summary):
+                bad = replace(self.resolution, summary=summary)
+                with self.assertRaisesRegex(ValueError, "two to four sentences"):
+                    validate_mediation(
+                        bad, self.prosecution, self.defense, self.reply, self.evidence
+                    )
+                debate, result, create_resolution = self._mediate(bad, self.resolution)
+                self.assertEqual(create_resolution.call_count, 2)
+                self.assertIs(result.mediation, self.resolution)
 
     def test_mediator_failing_twice_keeps_the_debate(self):
         debate, result, create_resolution = self._mediate(

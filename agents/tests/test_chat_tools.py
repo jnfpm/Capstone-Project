@@ -39,7 +39,7 @@ def _fake_review(row_id=11, *, complete=True):
     mediation = MediatorResolution(
         "mediator",
         [MediatorFinding(1, "supported", "Recorded.", ["alert-11-amount"], [])],
-        summary="The claim matches the record.",
+        summary="The claim matches the record. Nothing remains open.",
     )
     return AlertReview(
         alert_id=str(row_id),
@@ -162,7 +162,7 @@ class ReviewCacheTests(_TempDecisionStore):
 
         self.assertTrue(result["review_complete"])
         self.assertIsNone(result["incomplete_note"])
-        self.assertEqual(result["mediation_summary"], "The claim matches the record.")
+        self.assertEqual(result["mediation_summary"], "The claim matches the record. Nothing remains open.")
 
     def test_incomplete_review_is_flagged_and_not_cached(self):
         # The debate stopped, so there is no mediator assessment. The chat must be

@@ -397,7 +397,7 @@ def _scripted(case, context):
                     for n in range(1, len(case.findings) + 1)
                 ],
                 "open_questions": [],
-                "summary": "Offline placeholder.",
+                "summary": "Offline placeholder. No model was called.",
             })
         if "responding to Defense" in system_prompt:
             return turn("prosecution", case.rebuttal)
@@ -461,6 +461,8 @@ def run_case(number, case, live):
               f"(expected {' or '.join(sorted(claim.accepted))}) · {claim.note}")
         print(f"   Prosecution: {claim.text}")
         print(f"   Mediator: {finding.assessment}")
+        if finding.debate:
+            print(f"   {finding.debate}")
         for question in finding.open_questions:
             print(f"   Open question: {question}")
         print()

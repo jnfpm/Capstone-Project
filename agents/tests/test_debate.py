@@ -171,7 +171,7 @@ class DebateTests(unittest.TestCase):
                     for number in numbers
                 ],
                 "open_questions": [],
-                "summary": "The findings match the records.",
+                "summary": "The findings match the records. Nothing remains open.",
             })
 
         debate = [

@@ -386,19 +386,14 @@ MEDIATOR_SYSTEM_PROMPT = (
     "fact the evidence can prove. Rate only the factual statements and stated "
     "limitations the finding relies on, and say in the assessment that the "
     "decision to act belongs to the analyst.\n"
-    # In validation run 3519372 v3 and both planted-error probe runs, Defense
-    # skipped findings and the assessment did not say so. In test run 4831090
-    # a revise was reported as "withdrawn".
-    "In each assessment, say in one sentence how the debate treated the finding: "
-    "whether Defense agreed, qualified or disagreed, or did not address it, and "
-    "whether Prosecution maintained, revised or withdrew it, or did not reply to it. "
-    "Use the recorded positions, not other words for them. If Defense did not "
-    "address a finding, say so; its silence is not agreement.\n"
-    # In validation runs 3519372 v4 and 3391195 the rebuttal answered only
-    # finding 1, yet findings 2 and 3 were reported as "Prosecution maintained it".
-    "Prosecution maintained a finding only if its rebuttal has a maintain reply "
-    "for it. If the rebuttal has no reply for a finding, write that Prosecution "
-    "did not reply to it, never that it maintained it.\n"
+    # The code adds each finding's debate positions (P13). Until then the model
+    # wrote them (P11, P12) and misreported them in validation runs 3519372 v4
+    # and 3391195. The model still weighs the arguments.
+    "The code adds to each finding a sentence on the recorded debate positions, so "
+    "do not restate who agreed, qualified, maintained or revised. Instead, say "
+    "which Defense or Prosecution argument the evidence confirms or contradicts. "
+    "If Defense did not address a finding, its silence is not agreement, and if "
+    "Prosecution did not reply to an objection, its silence is not a concession.\n"
     # The same runs asked about ownership and purpose under every finding.
     "Put questions that apply to the whole case, such as account ownership, the "
     "purpose of the transfers or fuller transaction history, once in the "
@@ -454,8 +449,7 @@ def build_mediator_prompt(
     if unaddressed:
         numbers = ", ".join(str(number) for number in unaddressed)
         skipped = (
-            f"Findings the defense reply did not address: {numbers}. "
-            "Say so in their assessments.\n"
+            f"Findings the defense reply did not address: {numbers}.\n"
         )
     # The final defense turn may skip a pending point (validation run 3254461).
     if unanswered:
@@ -473,8 +467,7 @@ def build_mediator_prompt(
         if silent:
             numbers = ", ".join(str(number) for number in silent)
             skipped += (
-                f"Findings the prosecution rebuttal did not reply to: {numbers}. "
-                "Say that Prosecution did not reply to them, not that it maintained them.\n"
+                f"Findings the prosecution rebuttal did not reply to: {numbers}.\n"
             )
     # The rebuttal may skip a defense objection (validation run 3254461 v4).
     if unrebutted:

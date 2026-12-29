@@ -115,7 +115,7 @@ class ReviewAlertTests(unittest.TestCase):
                             }
                         ],
                         "open_questions": [],
-                        "summary": "The evidence does not resolve the claim.",
+                        "summary": "The evidence does not resolve the claim. Ownership remains open.",
                     }
                 )
             if '"replies": [' in user_prompt:

@@ -1,5 +1,6 @@
 """Shared evidence and response types used by the agents."""
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -108,6 +109,10 @@ class MediatorFinding:
     assessment: str
     evidence_ids: list[str]
     open_questions: list[str]
+    # How the debate treated the finding, written by the code from the recorded
+    # positions, never by the model. In validation runs 3519372 v4 and 3391195
+    # the model wrote "Prosecution maintained it" for points the rebuttal skipped.
+    debate: str = ""
 
 
 @dataclass(frozen=True)
@@ -281,6 +286,48 @@ def unrebutted_objections(first: DefenseReply, rebuttal: ProsecutionRebuttal) ->
     return objections - {item.prosecution_finding for item in rebuttal.replies}
 
 
+def summary_sentences(text: str) -> int:
+    """Count sentences: text that ends in . ! or ? before a capital letter or the end.
+
+    The summary states no amounts or dates, so a full stop inside a number is rare.
+    """
+    return len(re.findall(r"\w[^.!?]*[.!?]+(?=\s+[A-Z(\"']|\s*$)", text.strip()))
+
+
+_DEFENSE_WORDS = {"agree": "agreed", "qualify": "qualified it", "disagree": "disagreed"}
+_PROSECUTION_WORDS = {"maintain": "maintained it", "revise": "revised it", "withdraw": "withdrew it"}
+
+
+def debate_record(
+    number: int,
+    reply: DefenseReply,
+    rebuttal: ProsecutionRebuttal | None = None,
+    response: DefenseReply | None = None,
+) -> str:
+    """One sentence on how the debate treated a finding, from the recorded positions only."""
+    def position(turn, target):
+        if turn is None:
+            return None
+        return next((item.position for item in turn.replies if item.prosecution_finding == target), None)
+
+    first = position(reply, number)
+    defense = f"Defense {_DEFENSE_WORDS[first]}" if first else "Defense did not address it"
+    final = position(response, number)
+    if final:
+        defense += f", then {_DEFENSE_WORDS[final].removesuffix(' it')} in its final response"
+
+    answer = position(rebuttal, number)
+    if answer:
+        prosecution = f"Prosecution {_PROSECUTION_WORDS[answer]}"
+    elif rebuttal is None:
+        prosecution = "Prosecution had no rebuttal turn"
+    elif first in ("qualify", "disagree"):
+        prosecution = "Prosecution did not reply to the objection"
+    else:
+        prosecution = "Prosecution did not reply"
+    return f"Debate: {defense}; {prosecution}."
+
+
 def validate_final_response(
     response: DefenseReply, pending: set[int], evidence: Sequence[Evidence]
 ) -> set[int]:
@@ -361,6 +408,13 @@ def validate_mediation(
         raise ValueError("mediation must assess every prosecution finding.")
     if not isinstance(resolution.summary, str) or not resolution.summary.strip():
         raise ValueError("mediation needs a case summary.")
+    # The prompt asks for two to four sentences, but validation run 3519372 v5
+    # returned "x" and run 3271585 returned five. A rejected answer is retried.
+    sentences = summary_sentences(resolution.summary)
+    if not 2 <= sentences <= 4:
+        raise ValueError(
+            f"the case summary must have two to four sentences, not {sentences}."
+        )
     if not isinstance(resolution.open_questions, list) or any(
         not isinstance(question, str) or not question.strip()
         for question in resolution.open_questions

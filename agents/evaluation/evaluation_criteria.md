@@ -367,11 +367,14 @@ open questions and summary, and give one score per criterion.
 
 Does the assessment weigh what both sides argued?
 
-- **2 — Met.** For each finding, states the Prosecution claim, the Defense answer
-  (or that Defense skipped it) and how the debate changed the point. Positions
-  such as revise or withdraw are reported correctly.
-- **1 — Partly met.** Considers both sides, but misreports one position or
+- **2 — Met.** For each finding, weighs the Prosecution claim and the Defense
+  answer against the evidence and says how the debate changed the point.
+- **1 — Partly met.** Considers both sides, but misreports one argument or
   ignores a material Defense argument in one finding.
+
+The `Debate:` line under each finding is written by the code from the recorded
+positions, so it is always right. Score the assessment text: does it say which
+argument the evidence confirms or contradicts?
 - **0 — Missed.** Repeats one side, or misstates the debate in a way that changes an outcome.
 
 ### 2. mediator_grounded
@@ -406,6 +409,9 @@ Does the assessment help the analyst decide what to check next?
 - **1 — Partly met.** Useful, but a question is vague or repeated, or the
   summary leaves out a material point.
 - **0 — Missed.** No usable next step, or the summary contradicts the findings.
+
+The code rejects a summary that does not have two to four sentences, so the
+length is always right. Score what the summary says.
 
 ### Mediator evaluation set (10 cases)
 

@@ -205,6 +205,7 @@ def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, objec
                     "prosecution_finding": finding.prosecution_finding,
                     "outcome": finding.outcome,
                     "assessment": finding.assessment,
+                    "debate": finding.debate,
                     "evidence_ids": finding.evidence_ids,
                     "open_questions": finding.open_questions,
                 }

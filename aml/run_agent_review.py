@@ -117,6 +117,8 @@ def review(row_id: int, *, mediate: bool = True) -> None:
                 f"{finding.prosecution_finding}. {finding.outcome}: "
                 f"{finding.assessment}"
             )
+            if finding.debate:
+                print(f"   {finding.debate}")
             print(f"   Evidence: {', '.join(finding.evidence_ids)}")
             for question in finding.open_questions:
                 print(f"   Open question: {question}")

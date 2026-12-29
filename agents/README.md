@@ -87,18 +87,23 @@ When a finding is an overall assessment or recommendation, such as "further
 review is warranted", the mediator rates only the facts and limitations it
 relies on and says that the decision to act belongs to the analyst.
 
-Each assessment also says in one sentence how the debate treated the finding,
-using the recorded positions (for example, Defense qualified and Prosecution
-revised). The mediator prompt lists the findings the defense reply skipped, so
-the assessment can say that Defense did not address them. Silence is not
-agreement.
+Each mediator finding has a `debate` sentence on how the debate treated it, for
+example "Debate: Defense qualified it; Prosecution did not reply to the
+objection." The code writes it from the recorded positions (`debate_record` in
+`contracts.py`), not the model, so it cannot misreport them. When the model
+wrote it, it called skipped points "maintained" (validation runs 3519372 v4 and
+3391195). The model still says which argument the evidence confirms or
+contradicts. Silence is not agreement, and a skipped objection is not a
+concession.
 
 `MediatorResolution` also has case-level fields. `open_questions` holds the
 questions that apply to the whole case (ownership, purpose of the transfers,
 fuller history) once; a finding's own `open_questions` hold only questions
 specific to it. `summary` is two to four sentences on the outcomes, with no
 new facts (no amounts, dates or accounts) and no recommendation to file,
-escalate or close. Both are required, and validation rejects an empty summary.
+escalate or close. Both are required. Validation rejects a summary that does not have two to four
+sentences (`summary_sentences` in `contracts.py`), and the mediator tries once
+more: validation run 3519372 v5 returned "x" and run 3271585 five sentences.
 
 The JSON schema and citation/target checks are in `contracts.py`; mediator
 instructions and prompt construction are in `prompts.py`; parsing and model
