@@ -153,12 +153,23 @@ the law: results are excerpts for the analyst to check.
   - `case_date` (string, optional, `YYYY-MM-DD`): leaves out source versions
     dated after the case and regulations not yet generally applicable on that
     date.
-  - `max_results` (integer, optional, 1 to 10, default 5): number of passages.
+  - `max_results` (integer, optional, 1 to 10, default 5): number of matched
+    passages to look for; hits in the same article are returned as one entry.
 - **Returns**
   - `query`, `case_date`, matched AML `topics`, a `coverage_note` listing
-    available, missing and excluded sources, and `passages`, each with
-    `evidence_id`, `title`, `article`, `version`, `applies_from`,
-    `case_date_status`, `url` and `text`.
+    available, missing and excluded sources, and `passages`, one entry per
+    article, each with `evidence_ids`, `title`, `article`,
+    `matched_paragraphs`, `version`, `applies_from`, `case_date_status`, `url`,
+    `text`, `shortened` and `also_in`.
+  - `text` is the whole article the match is in, so a list item comes with the
+    sentence that introduces it. An article longer than 4,000 characters keeps
+    its opening, the matched paragraphs and the paragraphs nearest to them, with
+    `[…]` for each gap, and `shortened: true`. Recitals are returned as matched.
+  - An article whose text is identical in another source (the 2015/849
+    directive and its consolidated version) is returned once; `also_in` names
+    the other source.
+  - The debate agents still receive the retriever's single matched passages;
+    only this chat tool widens them to the article.
 - **Failures**
   - Returns an error if the query is empty, `max_results` is out of range,
     `case_date` is not a valid date, or a legislation file cannot be read.

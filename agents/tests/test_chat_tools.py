@@ -126,8 +126,11 @@ class SearchRegulationsToolTests(unittest.TestCase):
         self.assertTrue(result["passages"])
         self.assertLessEqual(len(result["passages"]), 5)
         for passage in result["passages"]:
-            self.assertTrue(passage["evidence_id"])
+            self.assertTrue(passage["evidence_ids"])
             self.assertTrue(passage["url"])
+            self.assertTrue(passage["matched_paragraphs"])
+            self.assertLessEqual(len(passage["text"]), chat_tools.MAX_ARTICLE_CHARS + 2)
+
 
     def test_invalid_arguments_return_error_results(self):
         bad_arguments = (
@@ -140,6 +143,107 @@ class SearchRegulationsToolTests(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 result = execute_tool("search_regulations", arguments, self.tools)
                 self.assertIn("error", result)
+
+
+def _hit(document_key, article, text, title="Act"):
+    """A retriever passage, as search_regulations receives it."""
+    from agents.regulation_retriever import RegulationPassage
+
+    return RegulationPassage(
+        evidence_id=f"reg-{document_key}-{text[:5]}", document_key=document_key, title=title,
+        url="https://example.eu", article=article, version="v1", applies_from="2020",
+        text=text, score=1,
+    )
+
+
+class WholeArticleTests(unittest.TestCase):
+    """search_regulations widens each hit to its article (G3) and returns each article once (G4)."""
+
+    DOCUMENTS = {
+        "act": (
+            ("Article 1", "Definitions"),
+            ("Article 1", "For the purposes of this Directive, the following apply:"),
+            ("Article 1", "(a) 'customer' means a person;"),
+            ("Article 1", "(b) 'transfer' means a payment;"),
+            ("Article 1", "SECTION 2"),
+            ("Article 2", "Member States shall require reporting."),
+            ("Article 1", "An annex that repeats the number."),
+        ),
+        "act_consolidated": (
+            ("Article 2", "Member States shall require reporting."),
+        ),
+    }
+
+    def articles(self, *hits):
+        with patch.object(chat_tools, "_document_passages", lambda key: self.DOCUMENTS[key]):
+            return chat_tools._whole_articles(hits)
+
+    def test_a_list_item_comes_with_its_article_and_stops_at_the_next_heading(self):
+        [entry] = self.articles(_hit("act", "Article 1", "(b) 'transfer' means a payment;"))
+
+        self.assertEqual(entry["text"].splitlines(), [
+            "Definitions",
+            "For the purposes of this Directive, the following apply:",
+            "(a) 'customer' means a person;",
+            "(b) 'transfer' means a payment;",
+        ])
+        self.assertFalse(entry["shortened"])
+        self.assertNotIn("annex", entry["text"])
+
+    def test_two_hits_in_one_article_are_one_entry(self):
+        entries = self.articles(_hit("act", "Article 1", "(a) 'customer' means a person;"),
+                                _hit("act", "Article 1", "(b) 'transfer' means a payment;"))
+
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(len(entries[0]["evidence_ids"]), 2)
+        self.assertEqual(entries[0]["matched_paragraphs"], ["Article 1", "Article 1"])
+
+    def test_the_same_article_in_another_version_is_shown_once(self):
+        entries = self.articles(
+            _hit("act", "Article 2", "Member States shall require reporting.", title="Act"),
+            _hit("act_consolidated", "Article 2", "Member States shall require reporting.",
+                 title="Act, consolidated"),
+        )
+
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["also_in"], ["Act, consolidated"])
+
+    def test_a_hit_that_cannot_be_found_is_returned_as_given(self):
+        [entry] = self.articles(_hit("act", "Article 9", "Text not in the document."))
+
+        self.assertEqual(entry["text"], "Text not in the document.")
+        self.assertEqual(entry["article"], "Article 9")
+
+    def test_a_long_article_keeps_its_opening_and_the_paragraphs_before_the_match(self):
+        texts = ["Title", "Lead-in sentence:"] + [f"({n}) " + "x" * 600 for n in range(10)]
+        with patch.object(chat_tools, "MAX_ARTICLE_CHARS", 1500):
+            text, shortened = chat_tools._article_text(texts, 0, [6])
+
+        self.assertTrue(shortened)
+        self.assertLessEqual(len(text), 1502)
+        self.assertTrue(text.startswith("Title"))
+        self.assertIn("(4) ", text)  # the match (position 6)
+        self.assertIn("(3) ", text)  # the paragraph just before it
+        self.assertIn("Lead-in sentence:", text)
+        self.assertNotIn("(5) ", text)  # no room left after the match
+        self.assertIn("[…]", text)
+
+    def test_amendment_markers_do_not_fill_a_shortened_article(self):
+        texts = ["Title", "▼M1", "y" * 500, "▼B", "z" * 500, "▼M2", "match"]
+        with patch.object(chat_tools, "MAX_ARTICLE_CHARS", 1020):
+            text, shortened = chat_tools._article_text(texts, 0, [6])
+
+        self.assertTrue(shortened)
+        self.assertNotIn("▼", text)  # the markers were small enough to fit, but are skipped
+        self.assertTrue(text.endswith("match"))
+
+    def test_a_shortened_article_never_cuts_the_match(self):
+        texts = ["Title"] + ["p" * 300 for _ in range(20)] + ["the matched paragraph"]
+        with patch.object(chat_tools, "MAX_ARTICLE_CHARS", 1000):
+            text, _ = chat_tools._article_text(texts, 0, [21])
+
+        self.assertLessEqual(len(text), 1000)
+        self.assertTrue(text.endswith("the matched paragraph"))
 
 
 class AlertDetailsToolTests(_TempDecisionStore):

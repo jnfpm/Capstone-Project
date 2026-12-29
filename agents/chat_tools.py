@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd  # type: ignore[import-untyped]
@@ -22,7 +24,13 @@ from agents.decisions import (
     record_decision,
 )
 from agents.feature_definitions import reason_definitions
-from agents.regulation_retriever import retrieve_regulations
+from agents.regulation_retriever import (
+    DEFAULT_LEGISLATIONS_DIR,
+    DOCUMENTS,
+    _load_document_blocks,
+    _split_passages,
+    retrieve_regulations,
+)
 from agents.store import STORE_ERRORS, Store
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +44,10 @@ MAX_REGULATION_RESULTS = 10  # Keep tool results small enough for the model's co
 MAX_PASSAGE_PREVIEW = (
     600  # Shorten legal passages in alert details; search_regulations gives full text.
 )
+# search_regulations returns each hit's whole article up to this size. A longer article keeps
+# its opening paragraph and the matched paragraphs, so a list item is never shown without the
+# sentence that introduces it.
+MAX_ARTICLE_CHARS = 4000
 MAX_LISTED_DECISIONS = 50  # Most alerts list_my_decisions returns in one call.
 MAX_CACHED_ALERTS = 32  # Bound memory used by cached cases.
 # The debate's two successful endings (agents/orchestrator.py); any other ending is incomplete.
@@ -471,20 +483,153 @@ def _search_regulations(arguments: dict[str, object]) -> dict[str, object]:
         "case_date": case_date.isoformat() if case_date else None,
         "topics": list(result.query_topics),
         "coverage_note": result.coverage_note,
-        "passages": [
-            {
-                "evidence_id": passage.evidence_id,
+        "passages": _whole_articles(result.passages),
+    }
+
+
+@lru_cache(maxsize=None)
+def _document_passages(document_key: str) -> tuple[tuple[str, str], ...]:
+    """One legal text as (article label, paragraph text) pairs in document order.
+
+    Read once per process: the texts are fixed files in agents/legislations."""
+    document = next(item for item in DOCUMENTS if item["key"] == document_key)
+    blocks, _ = _load_document_blocks(document, DEFAULT_LEGISLATIONS_DIR)
+    return tuple((label, text) for label, _page, text in _split_passages(blocks))
+
+
+def _base_article(label: str) -> str:
+    """'Article 14, paragraph 1, PDF page 3' -> 'Article 14' (non-breaking spaces normalised)."""
+    return " ".join(label.split(",")[0].split())
+
+
+# A heading of the next part of the act. The retriever labels it with the article before it,
+# so the article stops there.
+_PART_HEADING = re.compile(r"^(SECTION|CHAPTER|TITLE|ANNEX)\b")
+# EUR-Lex amendment markers on a line of their own, such as '▼B' or '►M1'.
+_AMENDMENT_MARKER = re.compile(r"^[▼►◄]\s*[A-Z]*\d*$")
+
+
+def _article_around(document_key: str, label: str, excerpt: str) -> tuple[int, int, int] | None:
+    """The run of paragraphs with the hit's article around the hit: (start, hit, end).
+
+    Only the paragraphs next to the hit count, so an article number that appears again later
+    in the text (in an annex, say) is not merged in. None if the hit cannot be found."""
+    passages = _document_passages(document_key)
+    prefix = excerpt.removesuffix(" …").strip()[:200]
+    hit = next(
+        (index for index, (item_label, text) in enumerate(passages)
+         if item_label == label and text.strip().startswith(prefix)),
+        None,
+    )
+    if hit is None:
+        return None
+    article = _base_article(label)
+    start = hit
+    while start > 0 and _base_article(passages[start - 1][0]) == article:
+        start -= 1
+    end = hit + 1
+    while (end < len(passages) and _base_article(passages[end][0]) == article
+           and not _PART_HEADING.match(passages[end][1].strip())):
+        end += 1
+    return start, hit, end
+
+
+def _article_text(texts: list[str], start: int, hits: list[int]) -> tuple[str, bool]:
+    """The article's text, whole if it fits in MAX_ARTICLE_CHARS, else shortened.
+
+    texts holds the article's paragraphs; start is the article's first paragraph (its title or
+    opening) and hits the matched ones, both as positions in texts. Shortened text keeps the
+    opening, each matched paragraph, then the paragraphs nearest to each match, those before
+    it first, since that is where a list item's introducing sentence is. Gaps show as [...]."""
+    whole = "\n".join(texts)
+    if len(whole) <= MAX_ARTICLE_CHARS:
+        return whole, False
+    # Each kept paragraph may be followed by a gap marker: count "\n[…]\n" for it too, so the
+    # result fits without cutting the last matched paragraph.
+    room = len("\n[…]\n")
+    kept = {start, *hits}
+    size = sum(len(texts[index]) + room for index in kept)
+    nearest = [hit - distance for distance in range(1, len(texts)) for hit in hits]
+    nearest += [hit + distance for distance in range(1, len(texts)) for hit in hits]
+    for index in nearest:
+        if 0 <= index < len(texts) and index not in kept:
+            if _AMENDMENT_MARKER.match(texts[index].strip()):
+                continue  # a marker alone tells the analyst nothing in a shortened article
+            if size + len(texts[index]) + room > MAX_ARTICLE_CHARS:
+                continue
+            kept.add(index)
+            size += len(texts[index]) + room
+    parts, previous = [], None
+    for index in sorted(kept):
+        if previous is not None and index != previous + 1:
+            parts.append("[…]")
+        parts.append(texts[index])
+        previous = index
+    if previous != len(texts) - 1:
+        parts.append("[…]")
+    shown = "\n".join(parts)
+    if len(shown) > MAX_ARTICLE_CHARS:
+        shown = shown[:MAX_ARTICLE_CHARS].rstrip() + " …"
+    return shown, True
+
+
+def _whole_articles(passages) -> list[dict[str, object]]:
+    """Each hit's whole article, once (G3, G4 in the chat evaluation).
+
+    Hits in the same article become one entry that lists every matched paragraph, and an
+    article whose text is identical in another document (the 2015/849 directive and its
+    consolidated version) is shown once, naming the other under also_in. Recitals ('Preamble')
+    stand alone, so they are returned as matched. If an article cannot be rebuilt, the matched
+    passage is returned as the retriever gave it."""
+    entries: dict[tuple[str, str], dict[str, object]] = {}
+    spans: dict[tuple[str, str], tuple[int, int]] = {}
+    hits: dict[tuple[str, str], list[int]] = {}
+    for passage in passages:
+        article = _base_article(passage.article)
+        found = None
+        if article != "Preamble":
+            try:
+                found = _article_around(passage.document_key, passage.article, passage.text)
+            except (OSError, StopIteration):
+                found = None
+        key = (passage.document_key, article if found else passage.evidence_id)
+        if key not in entries:
+            entries[key] = {
+                "evidence_ids": [],
                 "title": passage.title,
-                "article": passage.article,
+                "article": article if found else " ".join(passage.article.split()),
+                "matched_paragraphs": [],
                 "version": passage.version,
                 "applies_from": passage.applies_from,
                 "case_date_status": passage.temporal_status,
                 "url": passage.url,
                 "text": passage.text,
+                "shortened": passage.text.endswith(" …"),
+                "also_in": [],
             }
-            for passage in result.passages
-        ],
-    }
+            hits[key] = []
+            if found:
+                spans[key] = (found[0], found[2])
+        entries[key]["evidence_ids"].append(passage.evidence_id)
+        entries[key]["matched_paragraphs"].append(" ".join(passage.article.split()))
+        if found:
+            hits[key].append(found[1])
+
+    shown: dict[str, dict[str, object]] = {}
+    for key, entry in entries.items():
+        if key in spans:
+            start, end = spans[key]
+            texts = [text for _label, text in _document_passages(key[0])[start:end]]
+            entry["text"], entry["shortened"] = _article_text(
+                texts, 0, [hit - start for hit in hits[key]]
+            )
+        same = shown.get(entry["text"])
+        if same is not None:  # the same article in another version of the act
+            same["also_in"].append(entry["title"])
+            same["evidence_ids"].extend(entry["evidence_ids"])
+            continue
+        shown[entry["text"]] = entry
+    return list(shown.values())
 
 
 def make_chat_tools(
@@ -577,8 +722,11 @@ def make_chat_tools(
             description=(
                 "Search the saved EU AML legislation and EBA guidelines for passages matching a "
                 "query. Pass case_date (YYYY-MM-DD) to exclude versions dated after the case and "
-                "rules not yet applicable on that date. Keyword search only, not legal advice. "
-                "Reads local files and makes no model calls."
+                "rules not yet applicable on that date. Each result is the whole article the "
+                "match is in (shortened around the match when very long, marked shortened), "
+                "once per article; matched_paragraphs names the paragraphs that matched. "
+                "Keyword search only, not legal advice. Reads local files and makes no model "
+                "calls."
             ),
             parameters={
                 "type": "object",
