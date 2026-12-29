@@ -85,7 +85,7 @@ class SearchRegulationsToolTests(unittest.TestCase):
         self.assertNotIn("error", result)
         self.assertEqual(result["case_date"], "2022-09-01")
         self.assertTrue(result["passages"])
-        self.assertLessEqual(len(result["passages"]), 5)
+        self.assertEqual(len(result["passages"]), 10)
         for passage in result["passages"]:
             self.assertTrue(passage["evidence_id"])
             self.assertTrue(passage["url"])

@@ -16,10 +16,10 @@ class RegulationRetrieverTests(unittest.TestCase):  # Group checks for the local
             case_date=date(2022, 9, 7),
         )
         clause = next(p for p in result.passages if p.document_key == "eu_2018_1673"
-                      and p.article.startswith("Article 3, paragraph (a)"))
+                      and p.article.startswith("Article 3, paragraph 1, points (a) to (c)"))
         self.assertIn("for the purpose of concealing or disguising", clause.text)
-        self.assertTrue(clause.text.endswith("action;"))
-        self.assertNotIn("(b)", clause.text)
+        self.assertIn("consequences of that person’s action; (b)", clause.text)
+        self.assertTrue(clause.text.endswith("was derived from criminal activity."))
 
     def test_wrapped_text_stops_at_boundaries(self):
         blocks = _text_blocks(

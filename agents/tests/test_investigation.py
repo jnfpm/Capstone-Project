@@ -100,6 +100,7 @@ class InvestigationTests(unittest.TestCase):
         for item in result["evidence"]:
             self.assertEqual(item["source"], "regulation")
             self.assertNotIn("2024/1624", item["reference"])
+        self.assertEqual(len(result["evidence"]), 10)
         shared = combined_context(self.case, review, review)
         self.assertEqual(len(shared.evidence), len({e.id for e in shared.evidence}))
 

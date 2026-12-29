@@ -14,6 +14,16 @@ INVESTIGATION_GOALS = {
 }
 
 
+# Part of both search_regulations tool descriptions. People and laws use different words, and
+# the search compares words, so the model translates the question first.
+LEGAL_QUERY_ADVICE = (
+    "Write the query in the words a law would use, not in everyday words: 'prohibition of "
+    "disclosure to the customer', not 'can I tell my client'. Name the duty, who has it and the "
+    "condition; leave out names, amounts and countries. Most passages returned will not apply: "
+    "use only those that do. Finding nothing does not mean that no rule exists."
+)
+
+
 def investigation_prompt(role: AgentName) -> str:
     """The model chooses what to inspect before drafting its independent report."""
     return (

@@ -10,11 +10,16 @@ from typing import Mapping, Sequence
 import pandas as pd
 
 from agents.case_context import ALERT_FIELDS, CaseContext, build_case_context
-from agents.case_data import load_case_data, load_older_history  # Retrieve source-backed case history.
+from agents.case_data import (  # Retrieve source-backed case history.
+    load_case_data,
+    load_older_history,
+)
 from agents.contracts import DefenseReply, MediatorResolution
 from agents.llm import TextGenerator
 from agents.orchestrator import DebateResult, review_case, run_mediated_debate
-from agents.regulation_retriever import retrieve_regulations  # Retrieve local official AML passages.
+from agents.regulation_retriever import (
+    retrieve_regulations,  # Retrieve local official AML passages.
+)
 from agents.store import Store
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +29,14 @@ AML_ROOT = PROJECT_ROOT / "aml"
 # has no data/ folder. scripts/export_serving_files.py writes them.
 DEFAULT_FEATURES_DIR = AML_ROOT / "serving"
 DEFAULT_MODEL_PATH = AML_ROOT / "models" / "txn_scorer.joblib"
+# What the law search looks for in every alert: the duties to examine and report, and the offence.
+# The alert's own fields (ACH, US Dollar, Germany) are not in it. The law does not depend on them,
+# and searching for them returned rules on other subjects.
+ALERT_LAW_QUERY = (
+    "obliged entity examines unusual transactions with no apparent economic or lawful purpose; "
+    "reports to the FIU when it suspects that funds are the proceeds of criminal activity; "
+    "knowing that property is derived from criminal activity"
+)
 SPLITS = ("train", "val", "test")
 
 
@@ -212,33 +225,13 @@ def build_alert_case(
                 "Related transaction history was not retrieved because the source data is missing: "
                 f"{error}"
             )
-    # Search topics connected to the actual alert fields. The retriever expands
-    # these plain-language terms into AML topic aliases and ranks local passages.
-    explanation = model_output.get("reasons", "")
-    if isinstance(explanation, Sequence) and not isinstance(explanation, str):
-        explanation = " ".join(str(reason) for reason in explanation)
-    elif not isinstance(explanation, str):
-        explanation = ""
-    case_terms = [
-        str(alert.get(field, ""))
-        for field in ("Payment Format", "country_from", "country_to")
-    ]
-    for transaction in related_transactions:
-        if isinstance(transaction, Mapping):
-            case_terms.extend(
-                str(transaction.get(field, ""))
-                for field in ("Payment Format", "Payment Currency", "country_from", "country_to")
-            )
-    regulation_query = " ".join(
-        [
-            *case_terms,
-            explanation,
-            "suspicious transaction monitoring payment transfer payer payee risk factors",
-        ]
-    )
     regulation_result = retrieve_regulations(
-        regulation_query,
+        ALERT_LAW_QUERY,
         case_date=timestamp.date(),
+        # Tighter limits than a search: these passages go into every review.
+        max_results=5,
+        max_per_document=2,
+        mode="keyword",  # The query is fixed, so an alert gets the same law on every computer.
     )
     context: CaseContext = build_case_context(
         alert_id=str(row_id),

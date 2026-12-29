@@ -58,6 +58,12 @@ def alert(amount_usd=500.0):
     return {**ALERT, "amount_usd": amount_usd}
 
 
+@pytest.fixture(autouse=True)
+def keyword_search(monkeypatch):
+    """Whatever .env says: the semantic model may not be installed."""
+    monkeypatch.setattr(config, "REGULATION_SEARCH", "keyword")
+
+
 @pytest.fixture
 def parquet_store(tmp_path):
     """ParquetStore over the example rows, split in two files as the subsample is in three,

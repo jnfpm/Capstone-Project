@@ -276,18 +276,39 @@ still pass `related_transactions` to provide their own source rows.
 Regulatory passages are retrieved locally by `agents/regulation_retriever.py`.
 The retriever uses BM25-style term ranking and a small, documented AML topic
 map (customer due diligence, monitoring, reporting, risk assessment, records,
-transfers and criminal law). Alert fields and the model's available explanation
-text form the case-specific search query. This improves wording matches but does not
-interpret legislation. When a case date is supplied, sources whose available
+transfers and criminal law). Words are compared without their endings, so "reports" finds
+"reporting". This improves wording matches but does not interpret legislation. When a case date is supplied, sources whose available
 version is dated after the case, or whose regulation generally applies only
-after the case, are excluded from the returned passages. The coverage note lists
+after the case, are excluded from the returned passages. So is the 2024 text of Directive
+(EU) 2015/849 where the 2021 text applies, and the other way round. The coverage note lists
 those exclusions. Directives and guidelines that predate the case still require
 checking national implementation or supervisory adoption; the date filter does
 not make a final legal-applicability decision.
 
-The query uses alert fields, available payment/country details from related
-transactions, and the model's explanation text as search terms only. These
-terms are not added as new case facts. The service records searchable and
+A passage is one whole provision: a numbered paragraph with all its points, or an article
+that has no numbered paragraphs. It is cited exactly ("Article 18, paragraph 2, points (i)
+to (iv)"). Long provisions are divided between points or sentences, never inside one; each
+part repeats the introduction of the list, marks what is left out with "[...]", and says
+which part it is. The article's title helps the search but is not part of the quoted text.
+Preambles, footnotes, headings, signatures and correlation tables are not searched, because
+none of them is a rule that can be cited.
+
+An evidence ID depends on the citation and the text. Reviews saved before this rule keep
+the passages they were saved with, and their regulation IDs do not match a new search.
+
+Alerts are reviewed with one fixed query (`ALERT_LAW_QUERY` in `agents/service.py`):
+examining unusual transactions, reporting to the FIU, and the money laundering offence.
+Currencies, countries and amounts are not searched for, because the law does not mention
+them and they only brought up unrelated articles. So alerts with the same date receive the
+same passages; the law does not tell one alert from another. An alert gets at most five
+passages and two per act, because they go into every review. A search by an agent returns ten
+from any act: most rules for a 2022 alert are in one directive.
+
+The agents are told to write a search in the words of the law, because analysts and laws use
+different words (`LEGAL_QUERY_ADVICE` in `agents/prompts.py`); the chat agent is also told to
+search two or three times. A question then costs about 2,000 to 4,500 tokens of legal text.
+
+The service records searchable and
 missing sources, as well as the topics used for retrieval. A lack of a matching
 passage is reported explicitly. Results
 remain bounded and attributable: title, article/paragraph, version, application
@@ -308,6 +329,71 @@ temporally eligible passages and the case-date exclusions. This small seed set i
 not an independently validated legal benchmark; a qualified reviewer must
 confirm the expected references before its scores are used as evidence of
 retrieval quality.
+
+The same command also runs 102 questions (`agents/retrieval_questions.json`): 34 topics, each
+asked in a short, a legal and a plain way. A question counts when a passage returned holds the
+text of the answer. Each is searched as typed, and with the searches a chat assistant wrote
+after reading the tool's description:
+
+| | as typed | assistant |
+|---|---|---|
+| first set | 30/72 | 69/72 |
+| second set | 15/30 | 29/30 |
+
+Read these numbers with care:
+
+- AI reviewers wrote the questions and answers without seeing search results. No lawyer has
+  checked them.
+- The assistant was Claude Haiku in a simulation: it wrote its searches from this app's own
+  instructions, but not inside the running app. Another model may do worse.
+- They measure whether the answer is among the passages, not whether the agent then uses it well.
+- The first set was used to choose the number of passages. The second was written afterwards and
+  run once. Now that both are known, tuning on them would make the scores mean less.
+
+### Semantic search (optional)
+
+Keyword search misses a rule that uses other words than the question. With
+`REGULATION_SEARCH=hybrid`, `search_regulations` also compares the question with every passage
+by meaning, using a small model that runs on this computer (`agents/semantic_search.py`). Set it
+up once per computer; this downloads 24 MB from Hugging Face:
+
+```bash
+uv sync --extra semantic
+uv run --extra semantic python -m agents.semantic_search
+```
+
+Then add `REGULATION_SEARCH=hybrid` to `.env`. A later `uv sync` without `--extra semantic`
+removes the packages again.
+
+- The two rankings are joined by place (reciprocal rank fusion), because their scores are on
+  different scales. `matched_by` shows both places: `keyword 2, semantic 5`.
+- The date filter, the number of passages and the citations are the same as in keyword search.
+  The text is the law's own; the model only ranks it.
+- If the model is missing, damaged or fails, keyword search is used and `coverage_note` says so.
+- The downloaded files must have the SHA-256 written in the code, or they are refused.
+- The law attached to an alert always comes from keyword search with its fixed query, so an
+  alert gets the same law on every computer.
+- An unrelated question can still return passages. A passage found is not one that applies.
+- `onnxruntime` has no build for Intel Macs, and Streamlit Community Cloud installs neither the
+  extra packages nor the model. Both use keyword search.
+
+What it adds, on the same 102 questions:
+
+| | as typed | assistant |
+|---|---|---|
+| keyword | 45/102 | 98/102 |
+| hybrid | 78/102 | 101/102 |
+
+So it helps most when a question is searched as typed. When the agent writes the searches, as it
+does in the app, keyword search already finds almost everything and the model adds little.
+
+Measure it again with:
+
+```bash
+uv run --extra semantic python -m agents.evaluate_regulation_retrieval --mode hybrid
+```
+
+### Sources
 
 The corpus also includes the actual AMLR (Regulation (EU) 2024/1624), retrieved
 as official English XHTML from the EU Publications Office CELLAR endpoint and

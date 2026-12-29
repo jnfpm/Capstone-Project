@@ -35,13 +35,14 @@ and broader evaluation are still needed.
 ## Regulations agent
 
 `regulation_retriever.py` searches official EU acts and EBA guidance saved under
-`agents/legislations/`. The service passes the alert date and builds query
-terms from alert fields, supplied related transactions, and the model's
-available explanation text. Results are ranked with BM25-style term weighting and a small
+`agents/legislations/`. The service passes the alert date and one fixed
+query about examining and reporting unusual transactions. Each result is one
+whole provision with its exact citation. Results are ranked with BM25-style term weighting and a small
 AML topic map covering reporting, customer due diligence, monitoring, risk
 assessment, record keeping, transfers and criminal law. Topic aliases help
 match ordinary wording differences. This is transparent lexical search, not
-legal interpretation.
+legal interpretation. An optional local model adds search by meaning to the
+`search_regulations` tool (see `agents/README.md`).
 
 Each excerpt includes its document title, article or paragraph, version,
 application information, official URL and a note about its timing relative to

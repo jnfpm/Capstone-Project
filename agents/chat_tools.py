@@ -11,6 +11,7 @@ import pandas as pd  # type: ignore[import-untyped]
 from anthropic import APIError as AnthropicAPIError
 from google.genai.errors import APIError as GoogleAPIError
 
+from agents import config
 from agents.chat_agent import ChatTool, ToolExecutionError
 from agents.decisions import (
     DECISION_VALUES,
@@ -18,6 +19,7 @@ from agents.decisions import (
     latest_decision,
     record_decision,
 )
+from agents.prompts import LEGAL_QUERY_ADVICE
 from agents.regulation_retriever import retrieve_regulations
 from agents.store import STORE_ERRORS, Store
 
@@ -260,7 +262,7 @@ def _search_regulations(arguments: dict[str, object]) -> dict[str, object]:
         raise ToolExecutionError(
             "query must be non-empty text, for example 'suspicious transaction reporting'."
         )
-    max_results = arguments.get("max_results", 5)
+    max_results = arguments.get("max_results", MAX_REGULATION_RESULTS)
     if (
         isinstance(max_results, bool)
         or not isinstance(max_results, int)
@@ -299,6 +301,7 @@ def _search_regulations(arguments: dict[str, object]) -> dict[str, object]:
                 "case_date_status": passage.temporal_status,
                 "url": passage.url,
                 "text": passage.text,
+                **({"matched_by": passage.matched_by} if passage.matched_by else {}),
             }
             for passage in result.passages
         ],
@@ -358,8 +361,16 @@ def make_chat_tools(store: Store) -> tuple[ChatTool, ...]:
             description=(
                 "Search the saved EU AML legislation and EBA guidelines for passages matching a "
                 "query. Pass case_date (YYYY-MM-DD) to exclude versions dated after the case and "
-                "rules not yet applicable on that date. Keyword search only, not legal advice. "
-                "Reads local files and makes no model calls."
+                "rules not yet applicable on that date. "
+                + (
+                    "Passages are matched by keyword and by similar meaning"
+                    if config.REGULATION_SEARCH == "hybrid"
+                    else "Keyword search only"
+                )
+                + ", not legal advice. Reads local files and makes no API calls. "
+                + LEGAL_QUERY_ADVICE
+                + " One search often misses the rule. For a legal question, search two or three "
+                "times with different legal terms before you answer, and cite the article."
             ),
             parameters={
                 "type": "object",

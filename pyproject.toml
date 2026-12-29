@@ -20,6 +20,14 @@ dependencies = [
     "pymongo==4.19.0",
 ]
 
+# Optional: matching the law by meaning (agents/semantic_search.py).
+[project.optional-dependencies]
+semantic = [
+    # onnxruntime has no build for Intel Macs. There the search uses keywords only and says so.
+    "onnxruntime==1.32.0 ; platform_machine == 'arm64' or sys_platform != 'darwin'",
+    "tokenizers==1.0.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest==9.2.0",

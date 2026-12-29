@@ -1,12 +1,21 @@
-"""Run a small, offline seed benchmark for legal passage retrieval."""
+"""Run small, offline benchmarks for legal passage retrieval.
 
+Two parts: six seed queries with an expected article, and 102 questions with the text that
+answers them, each searched as the analyst typed it and as a chat assistant searched for it.
+"""
+
+import argparse
+import json
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 from textwrap import fill
 
 from agents.regulation_retriever import RegulationPassage, retrieve_regulations
 
 TOP_K = 5
+QUESTIONS_PATH = Path(__file__).with_name("retrieval_questions.json")
 
 
 @dataclass(frozen=True)
@@ -77,7 +86,7 @@ def _article_matches(actual: str, expected_prefix: str) -> bool:
     normalized_actual = " ".join(actual.replace("\xa0", " ").split()).casefold()
     normalized_prefix = " ".join(expected_prefix.split()).casefold()
     return normalized_actual == normalized_prefix or normalized_actual.startswith(
-        f"{normalized_prefix},"
+        (f"{normalized_prefix},", f"{normalized_prefix} (part ")
     )
 
 
@@ -94,11 +103,14 @@ def expected_target_rank(
     return None
 
 
-def evaluate_case(case: BenchmarkCase, *, top_k: int = TOP_K) -> CaseResult:
+def evaluate_case(
+    case: BenchmarkCase, *, top_k: int = TOP_K, mode: str | None = None
+) -> CaseResult:
     result = retrieve_regulations(
         case.query,
         max_results=top_k,
         case_date=case.case_date,
+        mode=mode,
     )
     return CaseResult(
         case=case,
@@ -107,9 +119,9 @@ def evaluate_case(case: BenchmarkCase, *, top_k: int = TOP_K) -> CaseResult:
     )
 
 
-def run_benchmark() -> tuple[CaseResult, ...]:
+def run_benchmark(mode: str | None = None) -> tuple[CaseResult, ...]:
     """Print per-query ranking and aggregate Hit@k and MRR@k."""
-    results = tuple(evaluate_case(case) for case in BENCHMARK_CASES)
+    results = tuple(evaluate_case(case, mode=mode) for case in BENCHMARK_CASES)
     hits = sum(result.target_rank is not None for result in results)
     reciprocal_ranks = sum(
         1 / result.target_rank if result.target_rank is not None else 0
@@ -154,5 +166,54 @@ def run_benchmark() -> tuple[CaseResult, ...]:
     return results
 
 
+def has_answer(
+    passages: Iterable[RegulationPassage], answers: Sequence[dict[str, str]]
+) -> bool:
+    """Whether a passage holds the text of an answer, under the right article."""
+
+    def plain(text: str) -> str:
+        return " ".join(text.split()).casefold()
+
+    return any(
+        passage.document_key == answer["document"]
+        and _article_matches(passage.article, answer["article"])
+        and plain(answer["text"]) in plain(passage.text)
+        for passage in passages
+        for answer in answers
+    )
+
+
+def run_questions(mode: str | None = None) -> dict[tuple[str, str], list[bool]]:
+    """Print for how many questions the search tool returns the text of the answer."""
+    found: dict[tuple[str, str], list[bool]] = {}
+    for topic in json.loads(QUESTIONS_PATH.read_text(encoding="utf-8")):
+        case_date = date.fromisoformat(topic["case_date"])
+        for style, question in topic["queries"].items():
+            for way, queries in (
+                ("as typed", [question]),
+                ("assistant", topic["assistant_searches"][style]),
+            ):
+                results = [
+                    retrieve_regulations(query, case_date=case_date, mode=mode) for query in queries
+                ]
+                for result in results:  # Do not report keyword scores as hybrid.
+                    if "could not run" in result.coverage_note:
+                        raise SystemExit(result.coverage_note)
+                passages = [passage for result in results for passage in result.passages]
+                found.setdefault((topic["set"], way), []).append(
+                    has_answer(passages, topic["answers"])
+                )
+
+    print("\nQUESTIONS: the text of the answer is among the passages returned")
+    for (name, way), hits in found.items():
+        print(f"{name:10} {way:9} {sum(hits)}/{len(hits)}")
+    print("Limit: AI reviewers wrote the questions, the answers and the searches; no lawyer did.")
+    return found
+
+
 if __name__ == "__main__":
-    run_benchmark()
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--mode", choices=("keyword", "hybrid"), default="keyword")
+    options = parser.parse_args()
+    run_benchmark(options.mode)
+    run_questions(options.mode)

@@ -8,7 +8,7 @@ from agents import config
 from agents.case_context import CaseContext, compact_records
 from agents.chat_agent import ChatTool, ToolExecutionError, run_tool_loop
 from agents.contracts import AgentName, Evidence
-from agents.prompts import investigation_prompt
+from agents.prompts import LEGAL_QUERY_ADVICE, investigation_prompt
 from agents.regulation_retriever import retrieve_regulations
 from agents.store import STORE_ERRORS
 
@@ -120,7 +120,8 @@ class Investigation:
             "get_model_explanation": "Read model score and reasons. These are signals only.",
             "get_regulations": "Read original legal passages selected for this alert.",
             "get_extended_history": "Read up to 20 older transfers for either alert account, from 7 days to 48 hours before it.",
-            "search_regulations": "Search the local legal corpus for a specific issue at the alert date.",
+            "search_regulations": "Search the local legal corpus for a specific issue at the alert date. "
+            + LEGAL_QUERY_ADVICE,
         }
         tools = []
         for name, description in descriptions.items():

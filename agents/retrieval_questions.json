@@ -1,0 +1,1272 @@
+[
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "FIU stop pending transaction",
+   "legal": "Authority of the financial intelligence unit to postpone execution of a suspect payment",
+   "plain": "Can the government's money laundering office block a payment while it is still going through so they can look into it?"
+  },
+  "assistant_searches": {
+   "short": [
+    "FIU power to suspend transaction pending analysis",
+    "suspension of transaction by financial intelligence unit"
+   ],
+   "legal": [
+    "financial intelligence unit power to suspend or withhold consent to transaction",
+    "suspension of transaction by FIU pending analysis"
+   ],
+   "plain": [
+    "FIU power to suspend or withhold consent to a transaction",
+    "suspension of transaction by financial intelligence unit"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 32",
+    "text": "to suspend or withhold consent to a transaction that is proceeding"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "suspicious payment cannot be delayed",
+   "legal": "Post-execution reporting where holding back a suspect payment would alert the targets or is not feasible",
+   "plain": "I think this payment is dirty, but if we hold it the guy will notice. Can we let it go and report it after?"
+  },
+  "assistant_searches": {
+   "short": [
+    "obligation to refrain from executing transaction before reporting to FIU",
+    "suspicious transaction postponement"
+   ],
+   "legal": [
+    "obligation to refrain from executing suspicious transaction where not possible to refrain report afterwards",
+    "postponement of transaction suspected of being linked to criminal proceeds"
+   ],
+   "plain": [
+    "obligation to refrain from carrying out transactions suspected of being linked to criminal proceeds",
+    "reporting before executing transaction",
+    "prohibition of tipping off"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 35",
+    "text": "the obliged entities concerned shall inform the FIU immediately afterwards"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 35",
+    "text": "is likely to frustrate efforts to pursue the beneficiaries of a suspected operation"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "interbank STR information sharing",
+   "legal": "Exemption from the tipping-off ban for two unaffiliated banks handling one client's payment",
+   "plain": "The other bank on this transfer called about our shared client. Am I allowed to tell them we reported him?"
+  },
+  "assistant_searches": {
+   "short": [
+    "disclosure of suspicious transaction report between credit institutions within group",
+    "prohibition of disclosure exemption information sharing obliged entities"
+   ],
+   "legal": [
+    "prohibition of disclosure to customer or third parties exemption between credit institutions",
+    "disclosure of information between obliged entities involved in same transaction"
+   ],
+   "plain": [
+    "prohibition of disclosure of suspicious transaction report to customer or third parties",
+    "disclosure between obliged entities sharing information",
+    "tipping off third parties exceptions"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 39",
+    "text": "in cases relating to the same customer and the same transaction involving two or more"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 39",
+    "text": "from the same professional category and are subject to obligations as regards"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "unusual transaction no economic rationale",
+   "legal": "Duty to scrutinise the rationale of atypical or abnormally high-value activity and step up surveillance",
+   "plain": "An alert shows a strange big payment that makes no business sense. What do I have to check?"
+  },
+  "assistant_searches": {
+   "short": [
+    "unusual transaction no apparent economic or lawful purpose",
+    "enhanced monitoring of complex or unusually large transactions"
+   ],
+   "legal": [
+    "complex or unusually large transactions no apparent economic or lawful purpose examine background and purpose",
+    "enhanced monitoring of business relationship unusual transaction patterns"
+   ],
+   "plain": [
+    "complex or unusually large transaction no apparent economic or lawful purpose",
+    "enhanced monitoring of unusual transactions"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 18",
+    "text": "the background and purpose of all transactions that fulfil at least one of"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 18",
+    "text": "they do not have an apparent economic or lawful purpose"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 13",
+    "text": "scrutiny of transactions undertaken throughout the course of that relationship"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "payable-through accounts respondent customers",
+   "legal": "Assurances a correspondent bank needs on KYC over a non-EU respondent's clients who operate the account directly",
+   "plain": "A foreign bank lets its own clients use the account it holds with us. What should we make sure that bank has checked about them?"
+  },
+  "assistant_searches": {
+   "short": [
+    "correspondent relationship payable-through accounts respondent customers due diligence"
+   ],
+   "legal": [
+    "correspondent relationship respondent institution customers with direct access to correspondent account",
+    "correspondent institution shall satisfy itself respondent has verified identity of customers"
+   ],
+   "plain": [
+    "correspondent relationship payable-through accounts respondent institution customer due diligence",
+    "respondent institution has verified identity of customers having direct access"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 19",
+    "text": "with respect to payable-through accounts, be satisfied that the respondent institution"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "former PEP cooling-off period",
+   "legal": "How long must heightened risk treatment continue once a politically exposed client has left office?",
+   "plain": "Our customer was a minister but quit last spring. Do we still have to treat him as a risky politician, and for how long?"
+  },
+  "assistant_searches": {
+   "short": [
+    "politically exposed persons no longer holding prominent public function",
+    "enhanced due diligence politically exposed person period after leaving office"
+   ],
+   "legal": [
+    "politically exposed persons no longer entrusted with prominent public function at least 12 months risk",
+    "enhanced customer due diligence politically exposed persons after leaving office"
+   ],
+   "plain": [
+    "politically exposed persons no longer entrusted with prominent public function enhanced measures",
+    "politically exposed person former function at least 12 months risk"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 22",
+    "text": "for at least 12 months, be required to take into account the continuing risk posed"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 3",
+    "text": "a natural person who is or who has been entrusted with prominent public functions"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "non-EU anonymous prepaid cards",
+   "legal": "Conditions under which an acquirer may process prepaid instruments issued outside the Union without cardholder identification",
+   "plain": "Someone wants to pay with a no-name top-up card bought outside Europe. Can our bank take it?"
+  },
+  "assistant_searches": {
+   "short": [
+    "anonymous prepaid cards issued in third countries"
+   ],
+   "legal": [
+    "anonymous prepaid cards issued outside the Union acquirer shall only accept cards that comply with equivalent requirements",
+    "prepaid cards third country identification of cardholder conditions for acceptance"
+   ],
+   "plain": [
+    "anonymous prepaid cards issued outside the Union conditions for acceptance",
+    "anonymous prepaid cards third country verification of identity"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 12",
+    "text": "only accept payments carried out with anonymous prepaid cards issued in third countries"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 12",
+    "text": "not to accept on their territory payments carried out by using anonymous prepaid cards"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 12",
+    "text": "the maximum amount stored electronically does not exceed EUR 150"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "structuring below identification threshold",
+   "legal": "Aggregation of split one-off payments for the purpose of triggering KYC on walk-in customers",
+   "plain": "A guy without an account keeps sending small amounts that add up to a lot. When do we have to ask for his ID?"
+  },
+  "assistant_searches": {
+   "short": [
+    "linked transactions below threshold identification of customer",
+    "occasional transactions threshold customer due diligence"
+   ],
+   "legal": [
+    "linked transactions occasional transactions aggregated threshold customer identification",
+    "customer due diligence measures for occasional transactions below threshold split transactions"
+   ],
+   "plain": [
+    "occasional transactions linked transactions identification of customer",
+    "customer due diligence measures when carrying out occasional transactions"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 11",
+    "text": "amounts to EUR 15 000 or more, whether that transaction is carried out in a single"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 11",
+    "text": "constitutes a transfer of funds, as defined in point (9) of Article 3 of Regulation"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 11",
+    "text": "regardless of any derogation, exemption or threshold"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "incomplete KYC exit relationship",
+   "legal": "Consequences of failed customer identification: refusal, offboarding and possible SAR",
+   "plain": "The client won't send us his ID papers. Do we have to close his account or block his payments?"
+  },
+  "assistant_searches": {
+   "short": [
+    "customer due diligence not completed termination of business relationship",
+    "failure to provide identification of customer prohibition on maintaining relationship"
+   ],
+   "legal": [
+    "customer due diligence cannot be completed obliged entity shall not establish or continue business relationship",
+    "failure to provide identification consider filing suspicious transaction report"
+   ],
+   "plain": [
+    "failure to provide identification customer due diligence cannot be completed",
+    "obligation not to establish or maintain business relationship where due diligence cannot be carried out"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 14",
+    "text": "unable to comply with the customer due diligence requirements laid down in point (a)"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 14",
+    "text": "terminate the business relationship and consider making a suspicious transaction report"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "whistleblower retaliation protection employees",
+   "legal": "Safeguards for bank staff against reprisals after raising an internal suspicion",
+   "plain": "Can my boss fire me or make my life hard because I flagged a customer as suspicious?"
+  },
+  "assistant_searches": {
+   "short": [
+    "protection of employees reporting suspicions from retaliation",
+    "whistleblower protection obliged entities employees"
+   ],
+   "legal": [
+    "protection of employees who report suspicions internally from threats or adverse employment action",
+    "member states shall ensure individuals exposed to threats or hostile action protected"
+   ],
+   "plain": [
+    "protection of employees who report suspicions internally or to the FIU from threats or adverse action",
+    "employees reporting suspicions protected from retaliation"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 38",
+    "text": "1. Member States shall ensure that individuals, including employees and representatives"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 38",
+    "text": "exposed to threats, retaliatory or hostile actions, or adverse or discriminatory"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 61",
+    "text": "exposed to threats, hostile actions, or adverse or discriminatory employment actions"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 61",
+    "text": "appropriate protection for employees or persons in a comparable position, of obliged"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "listed company low-risk customer",
+   "legal": "Client categories such as exchange-traded issuers or state bodies that point to reduced AML risk",
+   "plain": "The alert is on a town hall and on a firm traded on the stock market. Are customers like that seen as safer?"
+  },
+  "assistant_searches": {
+   "short": [
+    "simplified customer due diligence companies listed on regulated market"
+   ],
+   "legal": [
+    "simplified customer due diligence customers listed on regulated market public authorities low risk factors",
+    "customer risk factors indicating lower risk"
+   ],
+   "plain": [
+    "simplified customer due diligence listed companies regulated market public authorities low risk",
+    "low risk factors customer types"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Annex II",
+    "text": "public companies listed on a stock exchange and subject to disclosure requirements"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Annex II",
+    "text": "public administrations or enterprises"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "unrelated third-party payer red flag",
+   "legal": "Incoming funds from a remitter with no evident link to the account holder as a higher-risk indicator",
+   "plain": "Money came in from someone our customer doesn't seem to have any connection with. Is that a warning sign?"
+  },
+  "assistant_searches": {
+   "short": [
+    "transactions with unrelated third parties indicators of money laundering risk"
+   ],
+   "legal": [
+    "transactions with third parties with no apparent connection to customer risk factors for money laundering",
+    "risk factors indicating potential money laundering or terrorist financing"
+   ],
+   "plain": [
+    "transactions with unknown or unrelated third parties suspicious transactions indicators",
+    "risk factors indicating potential money laundering"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Annex III",
+    "text": "payment received from unknown or unassociated third parties"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "self-laundering offence",
+   "legal": "Criminalisation of laundering by the author of the predicate offence himself",
+   "plain": "If the thief himself moves the stolen cash around, is that a separate crime on top of the theft?"
+  },
+  "assistant_searches": {
+   "short": [
+    "self-laundering offence committed by perpetrator of predicate offence"
+   ],
+   "legal": [
+    "money laundering offences committed by the perpetrator of criminal activity self-laundering",
+    "criminal offence conversion or transfer of property by person who committed predicate offence"
+   ],
+   "plain": [
+    "self-laundering perpetrator of predicate offence criminal offence",
+    "money laundering offences conversion transfer concealment"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 3",
+    "text": "by persons who committed, or were involved in, the criminal activity from which"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "laundering conviction without predicate conviction",
+   "legal": "Is proof of a specific underlying offence, or an earlier judgment on it, needed to secure a laundering verdict?",
+   "plain": "Can someone be found guilty of laundering when nobody was ever sentenced for the original crime and we don't know exactly what it was?"
+  },
+  "assistant_searches": {
+   "short": [
+    "money laundering conviction for predicate offence not required"
+   ],
+   "legal": [
+    "money laundering offence proof of criminal activity conviction for predicate offence not required",
+    "definition of criminal activity money laundering knowledge intent",
+    "prosecution of money laundering independent of prior judgment"
+   ],
+   "plain": [
+    "money laundering definition proceeds of criminal activity knowledge",
+    "criminal activity predicate offence conviction not required",
+    "proof of knowledge that property is derived from criminal activity"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 3",
+    "text": "a prior or simultaneous conviction for the criminal activity from which the property"
+   },
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 3",
+    "text": "without it being necessary to establish all the factual elements"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "phishing hacking proceeds predicate offence",
+   "legal": "Do computer-related offences and online scams qualify as underlying crimes for money laundering?",
+   "plain": "The money seems to come from hacked bank accounts. Does that count as dirty money under the rules?"
+  },
+  "assistant_searches": {
+   "short": [
+    "criminal activity including fraud and cybercrime proceeds",
+    "property derived from criminal activity definition"
+   ],
+   "legal": [
+    "criminal activity definition includes computer-related fraud and cybercrime",
+    "property derived from criminal activity including fraud proceeds definition money laundering"
+   ],
+   "plain": [
+    "criminal activity including computer-related fraud and hacking proceeds",
+    "property derived from criminal activity definition"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 2",
+    "text": "cybercrime, including any offence set out in Directive 2013/40/EU"
+   },
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 2",
+    "text": "fraud, including any offence set out in Council Framework Decision 2001/413/JHA"
+   },
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 2",
+    "text": "any kind of criminal involvement in the commission of any offence punishable"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 3",
+    "text": "all offences, including tax crimes relating to direct taxes and indirect taxes"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "corporate liability inadequate supervision",
+   "legal": "Attribution of a money laundering offence to a company whose management failed to oversee the employee involved",
+   "plain": "Can the firm itself get in trouble if a worker laundered money for it because the bosses weren't paying attention?"
+  },
+  "assistant_searches": {
+   "short": [
+    "liability of legal persons lack of supervision by leading person"
+   ],
+   "legal": [
+    "legal persons held liable for money laundering due to lack of supervision or control by person in leading position",
+    "liability of legal persons for offences committed for their benefit"
+   ],
+   "plain": [
+    "liability of legal persons for money laundering committed for their benefit",
+    "lack of supervision or control by person in leading position"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 7",
+    "text": "legal persons can be held liable where the lack of supervision or control by a person"
+   },
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 7",
+    "text": "legal persons can be held liable for any of the offences referred to in Article 3(1)"
+   },
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 8",
+    "text": "punishable by effective, proportionate and dissuasive sanctions, which shall include"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 60",
+    "text": "legal persons can be held liable where the lack of supervision or control by a person"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "beneficial owner register mismatch",
+   "legal": "Obligation on banks to flag inconsistencies between UBO registry entries and their own KYC file",
+   "plain": "The official owner list says one person but our customer file says someone else. Do we have to tell anybody?"
+  },
+  "assistant_searches": {
+   "short": [
+    "discrepancy between beneficial ownership register and customer due diligence report"
+   ],
+   "legal": [
+    "obliged entities report discrepancies between beneficial ownership information in central register and customer due diligence",
+    "beneficial ownership information central register discrepancy reporting obligation"
+   ],
+   "plain": [
+    "discrepancies between beneficial ownership information in central register and customer due diligence",
+    "obliged entities report discrepancies beneficial owner register"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 30",
+    "text": "In the case of reported discrepancies, Member States shall ensure that appropriate"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 31",
+    "text": "In the case of reported discrepancies Member States shall ensure that appropriate"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "data access request STR",
+   "legal": "Limits on a customer's GDPR subject access rights where a suspicion report has been filed",
+   "plain": "A customer asks for all the data we hold on him. Can we hide from him that we looked into him for money laundering?"
+  },
+  "assistant_searches": {
+   "short": [
+    "right of access to personal data restriction suspicious transaction report",
+    "prohibition of disclosure to data subject"
+   ],
+   "legal": [
+    "right of access of data subject restriction to avoid obstructing prevention of money laundering",
+    "data subject rights restricted for suspicious transaction report personal data processing"
+   ],
+   "plain": [
+    "right of access to personal data restriction to avoid obstructing prevention of money laundering",
+    "prohibition of disclosure to the data subject"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 41",
+    "text": "right of access to personal data relating to him or her to the extent that such"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 41",
+    "text": "avoid obstructing official or legal inquiries, analyses, investigations or procedures"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 39",
+    "text": "shall not disclose to the customer concerned or to other third persons the fact"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "unhosted wallet ownership check",
+   "legal": "Verifying that a client controls the private wallet used for a crypto transfer above the de minimis amount",
+   "plain": "Our customer is sending 3,000 euros in crypto to his own private wallet. Do we have to check it is really his?"
+  },
+  "assistant_searches": {
+   "short": [
+    "crypto-asset transfer to unhosted wallet verification of ownership",
+    "self-hosted address verification of customer ownership"
+   ],
+   "legal": [
+    "crypto-asset transfer to self-hosted address verify that address is controlled by customer",
+    "transfers of crypto-assets exceeding EUR 1 000 self-hosted address verification of ownership"
+   ],
+   "plain": [
+    "crypto-asset transfer to self-hosted address verification of ownership",
+    "crypto-asset service provider transfers to unhosted wallet"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 14",
+    "text": "assess whether that address is owned or controlled by the originator"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 16",
+    "text": "assess whether that address is owned or controlled by the beneficiary"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 38",
+    "text": "taking risk-based measures to identify, and verify the identity of, the originator"
+   },
+   {
+    "document": "eu_2015_849",
+    "article": "Article 19a",
+    "text": "taking risk-based measures to identify, and verify the identity of, the originator"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "repeated missing payer data bank",
+   "legal": "Measures against a counterparty institution that persistently omits sender details from its wires",
+   "plain": "One bank keeps sending us payments with no sender name. What can we do about that bank?"
+  },
+  "assistant_searches": {
+   "short": [
+    "transfers of funds missing payer information repeated failure payment service provider",
+    "risk-based procedures for transfers lacking required payer information"
+   ],
+   "legal": [
+    "payment service provider repeatedly failing to provide required payer information reject or restrict transfers",
+    "terminating business relationship with payment service provider failing to supply information on payer",
+    "risk-based procedures for transfers lacking required payer information"
+   ],
+   "plain": [
+    "information on the payer accompanying transfers of funds",
+    "payment service provider missing or incomplete information on the payer",
+    "risk-based procedures for transfers lacking required payer information"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 8",
+    "text": "reject any future transfers of funds from that payment service provider, or restrict or"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 12",
+    "text": "reject any future transfers of funds from that payment service provider or restrict or"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "missing originator information suspicion indicator",
+   "legal": "Relevance of gaps in wire transfer data when deciding on a suspicious activity report",
+   "plain": "The sender's name is blank on this payment. Does that make it suspicious enough to think about reporting it?"
+  },
+  "assistant_searches": {
+   "short": [
+    "missing information on the payer suspicion factor for reporting"
+   ],
+   "legal": [
+    "missing or incomplete information on the payer as factor in suspicion reporting obligation",
+    "reporting obligation suspicion of money laundering or terrorist financing report to FIU"
+   ],
+   "plain": [
+    "transfer of funds missing information on the payer suspicious transaction report",
+    "reporting obligation suspicion of money laundering"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 9",
+    "text": "The payment service provider of the payee shall take into account missing or incomplete"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 13",
+    "text": "The intermediary payment service provider shall take into account missing information"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 18",
+    "text": "shall take into account missing or incomplete information on the originator or the"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 22",
+    "text": "The intermediary crypto-asset service provider shall take into account missing"
+   },
+   {
+    "document": "eba_gl_2021_02_2023_03",
+    "article": "Guideline 11",
+    "text": "An incoming transaction is not accompanied by the required information on the"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "sanctions screening controls payments",
+   "legal": "Requirement for payment institutions and crypto firms to maintain a compliance framework for EU asset freezes and embargoes",
+   "plain": "Do we need our own in-house rules to make sure we don't send money to people on a sanctions list?"
+  },
+  "assistant_searches": {
+   "short": [
+    "internal policies procedures controls restrictive measures sanctions screening",
+    "targeted financial sanctions screening of payments"
+   ],
+   "legal": [
+    "policies controls and procedures to ensure implementation of targeted financial sanctions freezing of funds",
+    "payment institutions and crypto-asset service providers internal controls restrictive measures embargoes"
+   ],
+   "plain": [
+    "internal policies controls and procedures targeted financial sanctions",
+    "restrictive measures screening of customers and transactions"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 23",
+    "text": "to ensure the implementation of Union and national restrictive measures when performing"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 1",
+    "text": "this Regulation lays down rules on internal policies, procedures and controls to ensure"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "card purchases travel rule exemption",
+   "legal": "Scope carve-out for retail card transactions from the sender and recipient data requirements",
+   "plain": "Do the rules on sending the payer's details also apply when someone just pays in a shop with a card?"
+  },
+  "assistant_searches": {
+   "short": [
+    "transfers of funds payment cards exemption goods and services information on payer"
+   ],
+   "legal": [
+    "transfers of funds payment cards electronic money exemption goods and services information on payer",
+    "scope of regulation on information accompanying transfers of funds exclusions"
+   ],
+   "plain": [
+    "information accompanying transfers of funds payer",
+    "transfers of funds payment cards for goods and services exemption"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 2",
+    "text": "that card, instrument or device is used exclusively to pay for goods or services"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 2",
+    "text": "the number of that card, instrument or device accompanies all transfers flowing from"
+   }
+  ]
+ },
+ {
+  "set": "first set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "cash-funded small remittance verification",
+   "legal": "Loss of the low-value waiver on checking the sender's identity when the transfer is financed with banknotes",
+   "plain": "Someone hands over 400 euros in cash to send abroad. It's a small amount, so can we skip checking who he is?"
+  },
+  "assistant_searches": {
+   "short": [
+    "money remittance occasional transaction cash verification of customer identity"
+   ],
+   "legal": [
+    "occasional transaction low value exemption from identification of customer cash funded transfer",
+    "money remittance electronic money cash or anonymous electronic money threshold EUR 1 000 identity verification"
+   ],
+   "plain": [
+    "occasional transaction below EUR 1 000 identification exemption",
+    "money remittance customer identification threshold"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 5",
+    "text": "By way of derogation from Article 4(4), in the case of transfers of funds referred to in"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 6",
+    "text": "By way of derogation from Article 4(4), the payment service provider of the payer need"
+   },
+   {
+    "document": "eba_gl_2021_02_2023_03",
+    "article": "Guideline 11",
+    "text": "applies only to transactions that are not funded by cash or anonymous electronic money"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "blacklisted country payment extra checks",
+   "legal": "Additional information a bank must gather where a payment or client relationship is linked to a jurisdiction on the EU list of countries with deficient AML regimes.",
+   "plain": "A customer is sending money to a country on the EU blacklist. Do I have to ask why they are paying and where the money comes from?"
+  },
+  "assistant_searches": {
+   "short": [
+    "enhanced due diligence measures high-risk third countries listed by the Commission",
+    "transactions involving natural or legal persons established in high-risk third country additional measures",
+    "Commission delegated act identifying high-risk third countries strategic deficiencies"
+   ],
+   "legal": [
+    "enhanced due diligence measures for business relationships with natural or legal persons from high-risk third countries",
+    "additional information obtained on the purpose and source of funds high-risk third country",
+    "list of high-risk third countries with strategic deficiencies adopted by Commission"
+   ],
+   "plain": [
+    "enhanced customer due diligence business relationships involving high-risk third countries",
+    "source of funds and source of wealth obtained as part of enhanced due diligence",
+    "purpose and intended nature of the business relationship or transaction"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 18a",
+    "text": "obtaining information on the reasons for the intended or performed transactions"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 18a",
+    "text": "obtaining information on the source of funds and source of wealth of the customer"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "tax evasion money laundering offence",
+   "legal": "Whether evasion of income tax or VAT can constitute the underlying offence that generates illicit proceeds.",
+   "plain": "It looks like the money on this account is just undeclared income the customer hid from the tax office. Does that count as dirty money, or is it only a matter for the tax office?"
+  },
+  "assistant_searches": {
+   "short": [
+    "criminal activity definition serious tax crimes as predicate offence",
+    "money laundering offence intentional acts property derived from criminal activity",
+    "laundering of proceeds from tax offences penalties"
+   ],
+   "legal": [
+    "definition of criminal activity including tax crimes",
+    "criminal activity offences relating to direct taxes and indirect taxes proceeds",
+    "money laundering definition property derived from participation in criminal activity"
+   ],
+   "plain": [
+    "definition of criminal activity including tax crimes related to direct and indirect taxes",
+    "money laundering conversion or transfer of property derived from criminal activity",
+    "property derived from criminal activity definition proceeds"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 3",
+    "text": "all offences, including tax crimes relating to direct taxes and indirect taxes"
+   },
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 2",
+    "text": "tax crimes relating to direct and indirect taxes, as laid down in national law"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "politician's daughter PEP checks",
+   "legal": "Extension of the heightened scrutiny of politically exposed clients to their relatives.",
+   "plain": "The account holder is the daughter of a government minister but has no political job herself. Do we have to treat her with the same extra care as her father?"
+  },
+  "assistant_searches": {
+   "short": [
+    "politically exposed person family members definition",
+    "enhanced customer due diligence for politically exposed persons measures",
+    "close associates and family members of politically exposed persons treated as PEP"
+   ],
+   "legal": [
+    "politically exposed persons family members and close associates enhanced due diligence",
+    "definition of politically exposed person immediate family members",
+    "close associates of politically exposed persons"
+   ],
+   "plain": [
+    "politically exposed persons definition family members",
+    "close associates of politically exposed persons definition",
+    "enhanced due diligence politically exposed persons source of wealth senior management approval"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 23",
+    "text": "shall also apply to family members or persons known to be close associates"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 3",
+    "text": "the children and their spouses, or persons considered to be equivalent to a spouse"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "customer cancelled suspicious transfer report",
+   "legal": "Duty to notify the FIU of a suspect operation that was started but never completed.",
+   "plain": "The customer dropped the payment as soon as we started asking questions, so no money ever moved. Do we still have to report it?"
+  },
+  "assistant_searches": {
+   "short": [
+    "obligation to report suspicious transaction where transaction not carried out",
+    "reporting duty applies to transactions that are attempted or not executed",
+    "suspicious transaction report by obliged entities to financial intelligence unit promptly"
+   ],
+   "legal": [
+    "obligation to report suspicion where transaction is attempted but not executed",
+    "suspicious transaction reporting before the transaction is carried out",
+    "obliged entity inform financial intelligence unit of suspicious transactions"
+   ],
+   "plain": [
+    "reporting of suspicious transactions including attempted transactions",
+    "obligation to report suspicion of money laundering before executing transaction",
+    "refrain from carrying out transaction suspected of money laundering until reported"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 33",
+    "text": "All suspicious transactions, including attempted transactions, shall be reported"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "FIU information request no prior report",
+   "legal": "Obligation of a bank to answer an enquiry from the financial intelligence unit about a client on whom it has never filed a suspicion report.",
+   "plain": "The FIU has written to us asking about a customer we never flagged. Do we have to answer and hand over what we have?"
+  },
+  "assistant_searches": {
+   "short": [
+    "competent authority request for information from obliged entity financial intelligence unit powers",
+    "obliged entities shall provide FIU with information even without prior suspicious transaction report",
+    "access to information for financial intelligence unit analysis"
+   ],
+   "legal": [
+    "obligation to respond to requests for information from the financial intelligence unit",
+    "financial intelligence unit powers to obtain information from obliged entities",
+    "obliged entities provide information to FIU whether or not a report has been submitted"
+   ],
+   "plain": [
+    "obligation to provide financial intelligence unit with information on request",
+    "obligated entities respond to requests from FIU without delay",
+    "provide all necessary information to FIU including documents upon request"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 33",
+    "text": "providing the FIU directly, at its request, with all necessary information"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 32",
+    "text": "even if no prior report is filed pursuant to Article 33(1)(a) or 34(1)"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 42",
+    "text": "enable them to respond fully and speedily to enquiries from their FIU"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "proceeds of crime committed abroad",
+   "legal": "Applicability of the money laundering offence where the underlying crime took place outside the prosecuting country, including outside the EU.",
+   "plain": "The fraud behind this money happened in a country outside Europe and only the cash ended up here. Can it still be money laundering on our side?"
+  },
+  "assistant_searches": {
+   "short": [
+    "criminal activity committed in a third country proceeds laundered in Member State",
+    "money laundering regardless of where the predicate offence was committed",
+    "property derived from criminal activity carried out outside the Union"
+   ],
+   "legal": [
+    "money laundering conduct where criminal activity was committed in another Member State or third country",
+    "criminal activity committed outside the Union constitutes money laundering",
+    "knowledge that property is derived from criminal activity regardless of location"
+   ],
+   "plain": [
+    "money laundering definition criminal activity carried out in another Member State or third country",
+    "knowledge intent money laundering proceeds of criminal activity wherever committed",
+    "conversion or transfer of property knowing it is derived from criminal activity"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2018_1673",
+    "article": "Article 3",
+    "text": "extend to property derived from conduct that occurred on the territory"
+   },
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Article 1",
+    "text": "Money laundering shall be regarded as such even where the activities which generated"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2022-09-08",
+  "queries": {
+   "short": "gold antiquities ivory payment risk",
+   "legal": "Classification of dealings in bullion, antiquities or endangered wildlife goods as an indicator of elevated money laundering risk.",
+   "plain": "The payment reference mentions old statues and gold bars. Is what is being bought a reason on its own to see the payment as riskier?"
+  },
+  "assistant_searches": {
+   "short": [
+    "risk assessment factors high-value goods art antiquities precious metals",
+    "trade in cultural goods and gold risk of money laundering and terrorist financing",
+    "product or transaction risk factors cash-intensive or high-value goods"
+   ],
+   "legal": [
+    "risk factors high-value goods precious metals cultural artefacts endangered species",
+    "trade in cultural goods and endangered species risk of money laundering",
+    "factors indicating potentially higher risk product customer geographic"
+   ],
+   "plain": [
+    "risk factors indicating higher risk customer product transaction",
+    "high-value goods precious metals cultural goods factors of potentially higher risk",
+    "enhanced due diligence where transaction involves cash or high-value goods"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849_2021",
+    "article": "Annex III",
+    "text": "transactions related to oil, arms, precious metals, tobacco products, cultural artefacts"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "deadline payer details request EU transfer",
+   "legal": "Time limit for the sending bank to supply full originator details at the request of the receiving bank for a payment wholly inside the EU.",
+   "plain": "A transfer from another EU bank arrived with only an account number, so we asked them for the sender's details. How many days do they have to reply?"
+  },
+  "assistant_searches": {
+   "short": [
+    "time limit for providing complete information on the payer intra-Union transfers",
+    "payee payment service provider request payer information within days",
+    "missing payer information intra-Union transfer response deadline"
+   ],
+   "legal": [
+    "payment service provider of the payee detect missing information on payer request complete information",
+    "information on payer for transfers within the Union time limit for response",
+    "intra-Union transfers of funds simplified information on the payer"
+   ],
+   "plain": [
+    "payment service provider of the payee missing or incomplete information on the payer request complete information",
+    "transfers of funds information accompanying payer name and payment account number",
+    "payer information required within working days of request by payee's payment service provider"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 5",
+    "text": "within three working days of receiving a request for information"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "many senders one recipient remittance",
+   "legal": "Convergence of remittances from several apparently unrelated clients on a single recipient as a risk indicator for a money transfer business, and the controls needed to detect it.",
+   "plain": "Lots of different people are sending money through our money transfer service to one and the same person. Is that a warning sign, and should our system pick it up?"
+  },
+  "assistant_searches": {
+   "short": [
+    "obligation to monitor transactions of payment service providers for unusual patterns",
+    "remittance transfers multiple payers beneficiary suspicious activity indicators",
+    "ongoing monitoring of business relationship to detect suspicious transactions"
+   ],
+   "legal": [
+    "monitoring of transactions to detect unusual patterns of payments from multiple originators to one beneficiary",
+    "money transfer service provider risk factors and enhanced measures",
+    "internal policies, controls and procedures of obliged entities to detect linked transactions"
+   ],
+   "plain": [
+    "monitoring of transactions to detect unusual or suspicious patterns",
+    "several originators payments to the same beneficiary red flag indicators",
+    "obligation to scrutinise transactions throughout the business relationship"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eba_gl_2021_02_2023_03",
+    "article": "Guideline 11",
+    "text": "customers transfer funds to the same payee or appear to"
+   },
+   {
+    "document": "eba_gl_2021_02_2023_03",
+    "article": "Guideline 11",
+    "text": "systems to identify whether transactions from different customers are destined"
+   }
+  ]
+ },
+ {
+  "set": "second set",
+  "case_date": "2025-03-01",
+  "queries": {
+   "short": "how long keep payment records",
+   "legal": "Mandatory storage period for transaction files, client identification papers and the sender and recipient data attached to payments.",
+   "plain": "The customer left us a while ago. How many years do we have to hold on to their payment history, ID copies and the sender and receiver details of their transfers?"
+  },
+  "assistant_searches": {
+   "short": [
+    "retention period of records after end of business relationship or transaction",
+    "obliged entities retain copies of documents and transaction records for years",
+    "data protection limits on retention of personal data AML records"
+   ],
+   "legal": [
+    "retention of documentation and information for five years after end of business relationship",
+    "retention of information on payer and payee accompanying transfers of funds",
+    "period for keeping records extended by competent authorities"
+   ],
+   "plain": [
+    "retention of documents and information for five years after end of business relationship",
+    "record keeping customer identification data and transaction records",
+    "period for keeping records extended up to ten years by competent authority"
+   ]
+  },
+  "answers": [
+   {
+    "document": "eu_2015_849",
+    "article": "Article 40",
+    "text": "for a period of five years after the end of the business relationship with their customer"
+   },
+   {
+    "document": "eu_2015_849",
+    "article": "Article 40",
+    "text": "for a period of five years after the end of a business relationship with their customer"
+   },
+   {
+    "document": "eu_2023_1113",
+    "article": "Article 26",
+    "text": "shall retain records of the information referred to in Articles 4 to 7"
+   }
+  ]
+ }
+]

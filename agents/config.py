@@ -38,6 +38,12 @@ MODEL = os.getenv("MODEL", MODELS[PROVIDER]).strip()
 # PROMPT_CACHING=false in .env to compare runs without caching.
 PROMPT_CACHING = os.getenv("PROMPT_CACHING", "true").strip().lower() in ("true", "1", "yes")
 
+# How questions are searched in the law: "keyword", or "hybrid" to add the local semantic model
+# (agents/semantic_search.py explains how to install it). An empty line in .env means keyword.
+REGULATION_SEARCH = os.getenv("REGULATION_SEARCH", "").strip().lower() or "keyword"
+if REGULATION_SEARCH not in ("keyword", "hybrid"):
+    raise ValueError(f"REGULATION_SEARCH must be 'keyword' or 'hybrid', not {REGULATION_SEARCH!r}.")
+
 # Long evidence IDs also consume response tokens. The first live review was cut
 # off at 1200; a later two-stage evaluation also hit 4096. Allow more room
 # without hard-coding the budget in the API call or requesting longer reports.

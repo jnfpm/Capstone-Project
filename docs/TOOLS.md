@@ -100,21 +100,24 @@ Runs the existing mediated review for one model alert by calling
 ## `search_regulations`
 
 Searches the local corpus of EU AML legislation and EBA guidelines saved under
-`agents/legislations/` with BM25-style keyword ranking. It does not interpret
-the law: results are excerpts for the analyst to check.
+`agents/legislations/` with BM25-style keyword ranking and, when `REGULATION_SEARCH=hybrid`, by
+similar meaning with a small local model (see `agents/README.md`). It does not interpret
+the law: results are whole provisions with their exact citation, for the analyst to check.
 
 - **Parameters**
-  - `query` (string, required): what to search for, for example
-    `suspicious transaction reporting`.
+  - `query` (string, required): what to search for, in the words of the law, for example
+    `suspicious transaction reporting`. The tool's description tells the model to rephrase the
+    question and to search two or three times.
   - `case_date` (string, optional, `YYYY-MM-DD`): leaves out source versions
     dated after the case and regulations not yet generally applicable on that
     date.
-  - `max_results` (integer, optional, 1 to 10, default 5): number of passages.
+  - `max_results` (integer, optional, 1 to 10, default 10): number of passages.
 - **Returns**
   - `query`, `case_date`, matched AML `topics`, a `coverage_note` listing
     available, missing and excluded sources, and `passages`, each with
     `evidence_id`, `title`, `article`, `version`, `applies_from`,
-    `case_date_status`, `url` and `text`.
+    `case_date_status`, `url` and `text`. A hybrid search adds `matched_by`, the passage's place
+    in each ranking, such as `keyword 2, semantic 5`.
 - **Failures**
   - Returns an error if the query is empty, `max_results` is out of range,
     `case_date` is not a valid date, or a legislation file cannot be read.
@@ -173,7 +176,7 @@ dates or transaction columns. No tool can record a decision or start a review.
 | get_model_explanation | none | Available flag, score and reasons. |
 | get_regulations | none | Original case passages, possibly empty. |
 | get_extended_history | none | Up to 20 newest transfers involving either original account from seven days inclusive to 48 hours exclusive before the alert, read from the same store as the case. The coverage note states the subsample limitation and whether the result was truncated. Unavailable for fictional or caller-supplied histories. |
-| search_regulations | query, 1–300 nonblank characters | Up to five local passages filtered by the original alert date. Rejects missing or invalid dates. |
+| search_regulations | query, 1–300 nonblank characters | Up to ten local passages filtered by the original alert date. Rejects missing or invalid dates. |
 
 Invalid arguments, unavailable sources and exhausted lookup budgets return errors.
 Each reviewer has five tool rounds and up to eight lookup attempts. Repeated
