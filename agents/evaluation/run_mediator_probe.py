@@ -418,14 +418,19 @@ def _scripted(case, context):
 
 
 def _mediate(context, debate, generator):
+    # Same retry as run_mediated_debate: a rejected answer is named in the retry.
+    rejected = None
     for attempt in range(1, TURN_ATTEMPTS + 1):
         try:
             with tracing.observation("mediator", metadata={"attempt": attempt}):
-                mediation = create_resolution(context, debate, text_generator=generator)
+                mediation = create_resolution(context, debate, text_generator=generator,
+                                              rejected=rejected)
                 validate_mediation(mediation, debate.prosecution, debate.defense,
                                    debate.defense_reply, context.evidence)
                 return mediation
         except TURN_ERRORS as error:
+            if isinstance(error, ValueError):
+                rejected = str(error)
             print(f"   Mediator attempt {attempt} rejected: {type(error).__name__}: {error}")
     return None
 

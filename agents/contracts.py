@@ -405,7 +405,12 @@ def validate_mediation(
         )
 
     if seen_targets != expected_targets:
-        raise ValueError("mediation must assess every prosecution finding.")
+        # Name the gap, so the retry can tell the model what to add
+        # (test run 4208632 v2 assessed only finding 1 of 3, twice).
+        missing = ", ".join(str(number) for number in sorted(expected_targets - seen_targets))
+        raise ValueError(
+            f"mediation must assess every prosecution finding; missing: {missing}."
+        )
     if not isinstance(resolution.summary, str) or not resolution.summary.strip():
         raise ValueError("mediation needs a case summary.")
     # The prompt asks for two to four sentences, but validation run 3519372 v5

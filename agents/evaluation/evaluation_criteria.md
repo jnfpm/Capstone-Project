@@ -470,7 +470,7 @@ wrong length, so it does not change the finding outcomes.
 
 ### Mediator failure types found in traces
 
-All 29 recorded runs were read in full (24 on real alerts, 5 on the fictional
+All 31 recorded runs were read in full (26 on real alerts, 5 on the fictional
 cases). Each failure was put in one named type. The count is the number of
 runs where the type appeared.
 
@@ -479,13 +479,16 @@ runs where the type appeared.
 | Debate positions misreported (Defense silence not stated; "maintained" or "withdrawn" for no reply or a revise) | 6 | 3519372 v3, the 2 planted-error runs, 3519372 v4, 3391195 v1, 4831090 v1 | P11, P12, then `debate_record` (P13) | Yes |
 | Debate stopped before the Mediator (a skipped point or an unknown citation rejected) | 4 (+1 with no trace) | 3254461 v2–v5 (v1 cause unknown) | Debate continues with the gaps listed; each turn retries once | Yes |
 | Case summary of the wrong length (5 sentences, or "x") | 4 | 3271585 v1, 4208632 v1, a planted-error run, 3519372 v5 | `validate_mediation` rejects it and the Mediator retries | Yes |
+| Mediator assesses only some findings (answers finding 1 and stops) | 2 | 3391195 v1 (retry fixed it), 4208632 v2 (both attempts failed) | After the test runs: the prompt names every finding, and the retry is told what was missing | Yes (the retry note) |
 | Repeated open questions; a recommendation scored `supported` | 2 | 3519372 v2, 3254461 v6 | Case-level open questions and summary (P8, P9) | Partly |
 | Internal evidence codes in the text ("E158") | 1 | 3519372 v1 | P1 | No |
 | Partial totals presented as complete (truncated history) | 1 | 3519372 v1 | P2 | No |
 | Payment direction stated without citing both accounts | 1 | 3519372 v2 | P3 | No |
 
-The three largest types (14 of 19 failures) are now fixed in code and cannot
-recur. The four smaller ones are fixed in the prompt only and each appeared
+The three largest types (14 of 21 failures) are now fixed in code and cannot
+recur. The partial-assessment type appeared on test alert 4208632 v2. It was fixed
+after the test runs, and the fix is checked on validation alerts only; the test
+result stays as recorded. The four smaller ones are fixed in the prompt only and each appeared
 once or twice, so new runs are still checked for them. Three runs stopped on
 API limits (credit, then the workspace spend limit). They are reported apart
 as not graded and are not counted above.

@@ -201,14 +201,25 @@ def run_mediated_debate(
         return MediatedDebateResult(debate, None)
     context = debate.context or context
 
+    # The retry is told why the previous answer was rejected. Sent unchanged, the
+    # same prompt gave the same mistake twice in test run 4208632 v2.
+    rejected: list[str] = []
+
     def mediate():
-        mediation = create_mediator_resolution(context, debate, text_generator=text_generator)
-        validate_mediation(
-            mediation, debate.prosecution, debate.defense, debate.defense_reply,
-            context.evidence,
-        )
+        note = rejected[-1] if rejected else None
+        try:
+            mediation = create_mediator_resolution(
+                context, debate, text_generator=text_generator, rejected=note
+            )
+            validate_mediation(
+                mediation, debate.prosecution, debate.defense, debate.defense_reply,
+                context.evidence,
+            )
+        except ValueError as error:
+            rejected.append(str(error))
+            raise
         # Its model-call step already records the answer, as before.
-        return mediation, None, {}
+        return mediation, None, {"retry_note": note} if note else {}
 
     try:
         # Same rule as the debate turns: one more attempt, and never pass provider

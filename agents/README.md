@@ -63,10 +63,14 @@ Absent turns are `None`. Both successful paths complete two rounds.
 - `error` preserves validated turns, `failed_stage` and `rounds_completed`.
   Automatic mediation is skipped. Initial report failures still propagate separately.
 
-A rejected or failed turn is asked once more with the same prompt; the mediator
-follows the same rule. In validation run 3254461 v5 one made-up evidence key out
-of 65 rejected the defense reply and stopped the debate. The rejected answer is
-never sent back for correction, and `error` means both attempts failed. Each
+A rejected or failed turn is asked once more with the same prompt. In validation
+run 3254461 v5 one made-up evidence key out of 65 rejected the defense reply and
+stopped the debate. The mediator also gets a second attempt, but if validation
+rejected its first answer, the retry prompt ends with that validation message
+(for example "missing: 2, 3") and names every finding to assess. In test run
+4208632 v2 the same prompt, sent twice, assessed only finding 1 of 3 both times.
+The rejected answer itself is never sent back, and `error` means both attempts
+failed. Each
 attempt is its own step in the trace, with its number and, if rejected, the
 exact validation message.
 

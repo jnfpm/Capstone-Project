@@ -29,6 +29,7 @@ from agents.orchestrator import (
     DebateResult,
     run_mediated_debate,
 )
+from agents.prompts import build_mediator_prompt
 
 
 class MediatorTests(unittest.TestCase):
@@ -406,7 +407,7 @@ class MediatorTests(unittest.TestCase):
 
         run_debate.assert_called_once_with(context, text_generator=None)
         create_resolution.assert_called_once_with(
-            context, debate, text_generator=None
+            context, debate, text_generator=None, rejected=None
         )
         self.assertIs(result.debate, debate)
         self.assertIs(result.mediation, self.resolution)
@@ -451,6 +452,54 @@ class MediatorTests(unittest.TestCase):
                 _, result, create_resolution = self._mediate(bad, self.resolution)
                 self.assertEqual(create_resolution.call_count, 2)
                 self.assertIs(result.mediation, self.resolution)
+
+    def test_retry_is_told_which_findings_the_first_answer_missed(self):
+        # Test run 4208632 v2: both attempts assessed only finding 1 of 3, because
+        # the retry resent the same prompt. The retry now names the gap.
+        second = Finding("The amount was USD 5,000.", ["tx-1"])
+        third = Finding("The model score is a signal.", ["tx-1"])
+        prosecution = replace(self.prosecution, findings=[*self.prosecution.findings, second, third])
+        complete = replace(self.resolution, findings=[
+            replace(self.resolution.findings[0], prosecution_finding=number)
+            for number in (1, 2, 3)
+        ])
+        debate = DebateResult(
+            prosecution, self.defense, defense_reply=self.reply,
+            rounds_completed=2, stop_reason="no_pending_objections",
+        )
+        context = CaseContext(alert_id="case-1", evidence=tuple(self.evidence))
+        with (
+            patch("agents.orchestrator.run_debate", return_value=debate),
+            patch(
+                "agents.orchestrator.create_mediator_resolution",
+                side_effect=[self.resolution, complete],
+            ) as create_resolution,
+        ):
+            result = run_mediated_debate(context)
+
+        self.assertIs(result.mediation, complete)
+        first, retry = create_resolution.call_args_list
+        self.assertIsNone(first.kwargs["rejected"])
+        self.assertEqual(
+            retry.kwargs["rejected"],
+            "mediation must assess every prosecution finding; missing: 2, 3.",
+        )
+
+    def test_prompt_names_every_finding_and_the_rejection_on_retry(self):
+        prosecution = replace(self.prosecution, findings=self.prosecution.findings * 3)
+        first = build_mediator_prompt(prosecution, self.defense, self.reply, "[]")
+        retry = build_mediator_prompt(
+            prosecution, self.defense, self.reply, "[]",
+            rejected="mediation must assess every prosecution finding; missing: 2, 3.",
+        )
+
+        self.assertIn("Assess findings 1, 2 and 3, one item each.", first)
+        self.assertNotIn("previous answer", first)
+        self.assertTrue(retry.endswith(
+            "Your previous answer was rejected: mediation must assess every prosecution "
+            "finding; missing: 2, 3. Answer again in full, with one mediation finding "
+            "for each of findings 1, 2 and 3, then the case-level open_questions and summary."
+        ))
 
     def test_mediator_failing_twice_keeps_the_debate(self):
         debate, result, create_resolution = self._mediate(

@@ -424,9 +424,16 @@ def build_mediator_prompt(
     *,
     unanswered: set[int] | None = None,
     unrebutted: set[int] | None = None,
+    rejected: str | None = None,
 ) -> str:
-    """Provide the mediator with both positions, clearly separated from evidence."""
+    """Provide the mediator with both positions, clearly separated from evidence.
+
+    rejected is the validation error of the previous answer, when this is a retry.
+    """
     arguments = _numbered_findings(prosecution)
+    # Name every finding to assess (test run 4208632 v2 stopped after finding 1).
+    every = [str(number) for number in range(1, len(prosecution.findings) + 1)]
+    targets = every[0] if len(every) == 1 else ", ".join(every[:-1]) + " and " + every[-1]
     example = {
         "agent": "mediator",
         "findings": [
@@ -476,10 +483,20 @@ def build_mediator_prompt(
             f"Defense objections with no prosecution rebuttal: {numbers}. "
             "The prosecution's silence is not a concession.\n"
         )
+    # On a retry, say why the previous answer was rejected; resending the same
+    # prompt repeated the same mistake in test run 4208632 v2.
+    retry = ""
+    if rejected:
+        retry = (
+            f"\n\nYour previous answer was rejected: {rejected} Answer again in full, "
+            f"with one mediation finding for each of findings {targets}, then the "
+            "case-level open_questions and summary."
+        )
     return (
         "Assess each numbered prosecution finding using the original evidence. "
         "Return exactly one mediation finding per prosecution finding, then the "
-        "case-level open_questions and summary.\n"
+        f"case-level open_questions and summary. Assess findings {targets}, "
+        "one item each.\n"
         f"Response format:\n{json.dumps(example)}\n\n"
         f"Prosecution arguments (not evidence):\n{json.dumps(arguments, ensure_ascii=False)}\n\n"
         f"Independent defense report (not evidence):\n"
@@ -490,4 +507,5 @@ def build_mediator_prompt(
         f"Debate stop reason: {stop_reason}\n"
         f"{skipped}"
         f"Original evidence:\n{evidence_json}"
+        f"{retry}"
     )

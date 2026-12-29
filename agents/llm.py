@@ -318,8 +318,12 @@ def generate_mediator_resolution(
     response: DefenseReply | None = None,
     stop_reason: str | None = None,
     text_generator: TextGenerator | None = None,
+    rejected: str | None = None,
 ) -> MediatorResolution:
-    """Assess every prosecution finding against both positions and original evidence."""
+    """Assess every prosecution finding against both positions and original evidence.
+
+    rejected is the validation error of the previous answer, when this is a retry.
+    """
     # Validate all inputs before sending arguments to another model call.
     validate_report(prosecution, evidence)
     validate_report(defense, evidence)
@@ -340,6 +344,7 @@ def generate_mediator_resolution(
         stop_reason,
         unanswered=unanswered,
         unrebutted=unrebutted,
+        rejected=rejected,
     )
     if text_generator is not None:
         answer = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)
