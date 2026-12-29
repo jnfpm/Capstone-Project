@@ -108,10 +108,13 @@ ALERT_CARD_CSS = f"""
 }}
 [class*="st-key-alert_card_"]:hover .ac-chevron {{ background: {VIOLET}; color: {PANEL}; }}
 
-/* An invisible button covers the whole card, so the card itself is clickable. */
+/* An invisible button covers the whole card, so the card itself is clickable.
+   Streamlit sizes a button's container to its label, which inset alone does not undo:
+   without width: 100% only the first ~120px of the card (the "Alert #" part) could be clicked. */
 [class*="st-key-open_alert_"] {{
     position: absolute;
     inset: 0;
+    width: 100%;
     z-index: 1;
 }}
 [class*="st-key-open_alert_"] div,
