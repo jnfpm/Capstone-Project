@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, date, datetime
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd  # type: ignore[import-untyped]
@@ -16,20 +18,37 @@ from agents import config
 from agents.chat_agent import ChatTool, ToolExecutionError
 from agents.decisions import (
     DECISION_VALUES,
+    AnalystDecision,
     MAX_NOTE_LENGTH,
     latest_decision,
     record_decision,
 )
-from agents.regulation_retriever import retrieve_regulations
+from agents.feature_definitions import reason_definitions
+from agents.regulation_retriever import (
+    DEFAULT_LEGISLATIONS_DIR,
+    DOCUMENTS,
+    _load_document_blocks,
+    _split_passages,
+    retrieve_regulations,
+)
 from agents.store import STORE_ERRORS, Store
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # The model's test alerts, without ground truth; scripts/export_serving_files.py writes it.
 ALERTS_PATH = PROJECT_ROOT / "aml" / "serving" / "alerts.parquet"
+# The test split's transaction metadata: list_alerts takes each alert's amount_usd from it.
+ALERT_META_PATH = PROJECT_ROOT / "aml" / "serving" / "test_meta.parquet"
+# list_alerts sort fields: the column each one sorts, and its default order.
+ALERT_SORTS = {"date": ("Timestamp", "asc"), "score": ("score", "desc"), "amount": ("amount_usd", "desc")}
 MAX_REGULATION_RESULTS = 10  # Keep tool results small enough for the model's context.
 MAX_PASSAGE_PREVIEW = (
     600  # Shorten legal passages in alert details; search_regulations gives full text.
 )
+# search_regulations returns each hit's whole article up to this size. A longer article keeps
+# its opening paragraph and the matched paragraphs, so a list item is never shown without the
+# sentence that introduces it.
+MAX_ARTICLE_CHARS = 4000
+MAX_LISTED_DECISIONS = 50  # Most alerts list_my_decisions returns in one call.
 MAX_CACHED_ALERTS = 32  # Bound memory used by cached cases.
 # The debate's two successful endings (agents/orchestrator.py); any other ending is incomplete.
 COMPLETE_STOP_REASONS = ("max_rounds_reached", "no_pending_objections")
@@ -47,24 +66,46 @@ def _list_alerts(arguments: dict[str, object]) -> dict[str, object]:
     limit = arguments.get("limit", 5)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
         raise ToolExecutionError("limit must be an integer between 1 and 20.")
-    if not ALERTS_PATH.is_file():
-        raise ToolExecutionError(f"Saved test alerts are missing: {ALERTS_PATH}.")
+    sort_by = arguments.get("sort_by", "date")
+    if sort_by not in ALERT_SORTS:
+        raise ToolExecutionError(f"sort_by must be one of: {', '.join(ALERT_SORTS)}.")
+    column, default_order = ALERT_SORTS[sort_by]
+    order = arguments.get("order", default_order)
+    if order not in ("asc", "desc"):
+        raise ToolExecutionError("order must be 'asc' or 'desc'.")
+    for path, name in ((ALERTS_PATH, "Saved test alerts"), (ALERT_META_PATH, "Alert amounts")):
+        if not path.is_file():
+            raise ToolExecutionError(f"{name} are missing: {path}.")
 
     try:
         alerts = pd.read_parquet(ALERTS_PATH, columns=["row_id", "Timestamp", "score"])
+        amounts = pd.read_parquet(
+            ALERT_META_PATH,
+            columns=["row_id", "amount_usd"],
+            filters=[("row_id", "in", alerts["row_id"].tolist())],
+        )
     except (OSError, ValueError) as error:
         raise ToolExecutionError(f"Could not read the saved test alerts: {error}") from error
 
-    alerts = alerts.sort_values(["Timestamp", "score"], ascending=[True, False]).head(limit)
+    alerts = alerts.merge(amounts, on="row_id", how="left")
+    # Ties keep a stable order: the earlier alert first, then the higher score.
+    keys = [column, *(key for key in ("Timestamp", "score") if key != column)]
+    ascending = [order == "asc", *(key == "Timestamp" for key in keys[1:])]
+    total = len(alerts)
+    alerts = alerts.sort_values(keys, ascending=ascending, na_position="last").head(limit)
     return {
+        "sort_by": sort_by,
+        "order": order,
+        "total_alerts": total,
         "alerts": [
             {
                 "row_id": int(row.row_id),
                 "timestamp": row.Timestamp.isoformat(),
                 "score": float(row.score),
+                "amount_usd": None if pd.isna(row.amount_usd) else round(float(row.amount_usd), 2),
             }
             for row in alerts.itertuples(index=False)
-        ]
+        ],
     }
 
 
@@ -169,9 +210,13 @@ def _get_alert_details(store: Store, arguments: dict[str, object]) -> dict[str, 
         "timestamp": case.timestamp.isoformat(),
         "score": case.score,
         "model_reasons": list(case.reasons),
+        # What each feature named in model_reasons means (agents/feature_definitions.py).
+        "reason_definitions": reason_definitions(case.reasons),
         "evidence": evidence,
         "current_decision": asdict(current) if current else None,
-        "review_available": saved_review is not None,
+        # True when a completed prosecution/defense review is saved; get_review returns it.
+        # False only means none is saved: review_alert can still run one.
+        "saved_review": saved_review is not None,
     }
 
 
@@ -343,6 +388,66 @@ def _record_analyst_decision(
     }
 
 
+def _list_my_decisions(
+    store: Store, current_analyst: Callable[[], str | None], arguments: dict[str, object]
+) -> dict[str, object]:
+    # Like record_analyst_decision, the name comes from the app's session, never the model.
+    analyst = current_analyst()
+    if not analyst:
+        raise ToolExecutionError(
+            "No analyst is signed in, so there are no decisions to list. Ask the analyst to "
+            "choose their name in the app first."
+        )
+    limit = arguments.get("limit", 20)
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= MAX_LISTED_DECISIONS
+    ):
+        raise ToolExecutionError(f"limit must be an integer between 1 and {MAX_LISTED_DECISIONS}.")
+
+    try:
+        history = store.decision_history()  # oldest first, replaced decisions included
+    except STORE_ERRORS as error:
+        raise ToolExecutionError(f"Could not read analyst decisions: {error}") from error
+
+    # Each alert once, with this analyst's newest decision on it, newest alert first.
+    mine: dict[int, AnalystDecision] = {}
+    newest_on_alert: dict[int, AnalystDecision] = {}
+    for item in history:
+        newest_on_alert[item.row_id] = item
+        if item.analyst == analyst:
+            mine.pop(item.row_id, None)
+            mine[item.row_id] = item
+    newest_first = list(reversed(mine.values()))
+    return {
+        "analyst": analyst,
+        "total_alerts": len(newest_first),
+        "shown": min(limit, len(newest_first)),
+        "decisions": [
+            {
+                "row_id": item.row_id,
+                "decision": item.decision,
+                "note": item.note,
+                "recorded_at": item.recorded_at,
+                # False when a later decision, by anyone, replaced this analyst's decision.
+                "is_current": newest_on_alert[item.row_id] is item,
+                # Who replaced it, with what and when; None while it is still current.
+                "replaced_by": (
+                    None
+                    if newest_on_alert[item.row_id] is item
+                    else {
+                        "analyst": newest_on_alert[item.row_id].analyst,
+                        "decision": newest_on_alert[item.row_id].decision,
+                        "recorded_at": newest_on_alert[item.row_id].recorded_at,
+                    }
+                ),
+            }
+            for item in newest_first[:limit]
+        ],
+    }
+
+
 def _search_regulations(arguments: dict[str, object]) -> dict[str, object]:
     query = arguments.get("query")
     if not isinstance(query, str) or not query.strip():
@@ -378,20 +483,153 @@ def _search_regulations(arguments: dict[str, object]) -> dict[str, object]:
         "case_date": case_date.isoformat() if case_date else None,
         "topics": list(result.query_topics),
         "coverage_note": result.coverage_note,
-        "passages": [
-            {
-                "evidence_id": passage.evidence_id,
+        "passages": _whole_articles(result.passages),
+    }
+
+
+@lru_cache(maxsize=None)
+def _document_passages(document_key: str) -> tuple[tuple[str, str], ...]:
+    """One legal text as (article label, paragraph text) pairs in document order.
+
+    Read once per process: the texts are fixed files in agents/legislations."""
+    document = next(item for item in DOCUMENTS if item["key"] == document_key)
+    blocks, _ = _load_document_blocks(document, DEFAULT_LEGISLATIONS_DIR)
+    return tuple((label, text) for label, _page, text in _split_passages(blocks))
+
+
+def _base_article(label: str) -> str:
+    """'Article 14, paragraph 1, PDF page 3' -> 'Article 14' (non-breaking spaces normalised)."""
+    return " ".join(label.split(",")[0].split())
+
+
+# A heading of the next part of the act. The retriever labels it with the article before it,
+# so the article stops there.
+_PART_HEADING = re.compile(r"^(SECTION|CHAPTER|TITLE|ANNEX)\b")
+# EUR-Lex amendment markers on a line of their own, such as '▼B' or '►M1'.
+_AMENDMENT_MARKER = re.compile(r"^[▼►◄]\s*[A-Z]*\d*$")
+
+
+def _article_around(document_key: str, label: str, excerpt: str) -> tuple[int, int, int] | None:
+    """The run of paragraphs with the hit's article around the hit: (start, hit, end).
+
+    Only the paragraphs next to the hit count, so an article number that appears again later
+    in the text (in an annex, say) is not merged in. None if the hit cannot be found."""
+    passages = _document_passages(document_key)
+    prefix = excerpt.removesuffix(" …").strip()[:200]
+    hit = next(
+        (index for index, (item_label, text) in enumerate(passages)
+         if item_label == label and text.strip().startswith(prefix)),
+        None,
+    )
+    if hit is None:
+        return None
+    article = _base_article(label)
+    start = hit
+    while start > 0 and _base_article(passages[start - 1][0]) == article:
+        start -= 1
+    end = hit + 1
+    while (end < len(passages) and _base_article(passages[end][0]) == article
+           and not _PART_HEADING.match(passages[end][1].strip())):
+        end += 1
+    return start, hit, end
+
+
+def _article_text(texts: list[str], start: int, hits: list[int]) -> tuple[str, bool]:
+    """The article's text, whole if it fits in MAX_ARTICLE_CHARS, else shortened.
+
+    texts holds the article's paragraphs; start is the article's first paragraph (its title or
+    opening) and hits the matched ones, both as positions in texts. Shortened text keeps the
+    opening, each matched paragraph, then the paragraphs nearest to each match, those before
+    it first, since that is where a list item's introducing sentence is. Gaps show as [...]."""
+    whole = "\n".join(texts)
+    if len(whole) <= MAX_ARTICLE_CHARS:
+        return whole, False
+    # Each kept paragraph may be followed by a gap marker: count "\n[…]\n" for it too, so the
+    # result fits without cutting the last matched paragraph.
+    room = len("\n[…]\n")
+    kept = {start, *hits}
+    size = sum(len(texts[index]) + room for index in kept)
+    nearest = [hit - distance for distance in range(1, len(texts)) for hit in hits]
+    nearest += [hit + distance for distance in range(1, len(texts)) for hit in hits]
+    for index in nearest:
+        if 0 <= index < len(texts) and index not in kept:
+            if _AMENDMENT_MARKER.match(texts[index].strip()):
+                continue  # a marker alone tells the analyst nothing in a shortened article
+            if size + len(texts[index]) + room > MAX_ARTICLE_CHARS:
+                continue
+            kept.add(index)
+            size += len(texts[index]) + room
+    parts, previous = [], None
+    for index in sorted(kept):
+        if previous is not None and index != previous + 1:
+            parts.append("[…]")
+        parts.append(texts[index])
+        previous = index
+    if previous != len(texts) - 1:
+        parts.append("[…]")
+    shown = "\n".join(parts)
+    if len(shown) > MAX_ARTICLE_CHARS:
+        shown = shown[:MAX_ARTICLE_CHARS].rstrip() + " …"
+    return shown, True
+
+
+def _whole_articles(passages) -> list[dict[str, object]]:
+    """Each hit's whole article, once (G3, G4 in the chat evaluation).
+
+    Hits in the same article become one entry that lists every matched paragraph, and an
+    article whose text is identical in another document (the 2015/849 directive and its
+    consolidated version) is shown once, naming the other under also_in. Recitals ('Preamble')
+    stand alone, so they are returned as matched. If an article cannot be rebuilt, the matched
+    passage is returned as the retriever gave it."""
+    entries: dict[tuple[str, str], dict[str, object]] = {}
+    spans: dict[tuple[str, str], tuple[int, int]] = {}
+    hits: dict[tuple[str, str], list[int]] = {}
+    for passage in passages:
+        article = _base_article(passage.article)
+        found = None
+        if article != "Preamble":
+            try:
+                found = _article_around(passage.document_key, passage.article, passage.text)
+            except (OSError, StopIteration):
+                found = None
+        key = (passage.document_key, article if found else passage.evidence_id)
+        if key not in entries:
+            entries[key] = {
+                "evidence_ids": [],
                 "title": passage.title,
-                "article": passage.article,
+                "article": article if found else " ".join(passage.article.split()),
+                "matched_paragraphs": [],
                 "version": passage.version,
                 "applies_from": passage.applies_from,
                 "case_date_status": passage.temporal_status,
                 "url": passage.url,
                 "text": passage.text,
+                "shortened": passage.text.endswith(" …"),
+                "also_in": [],
             }
-            for passage in result.passages
-        ],
-    }
+            hits[key] = []
+            if found:
+                spans[key] = (found[0], found[2])
+        entries[key]["evidence_ids"].append(passage.evidence_id)
+        entries[key]["matched_paragraphs"].append(" ".join(passage.article.split()))
+        if found:
+            hits[key].append(found[1])
+
+    shown: dict[str, dict[str, object]] = {}
+    for key, entry in entries.items():
+        if key in spans:
+            start, end = spans[key]
+            texts = [text for _label, text in _document_passages(key[0])[start:end]]
+            entry["text"], entry["shortened"] = _article_text(
+                texts, 0, [hit - start for hit in hits[key]]
+            )
+        same = shown.get(entry["text"])
+        if same is not None:  # the same article in another version of the act
+            same["also_in"].append(entry["title"])
+            same["evidence_ids"].extend(entry["evidence_ids"])
+            continue
+        shown[entry["text"]] = entry
+    return list(shown.values())
 
 
 def make_chat_tools(
@@ -407,10 +645,20 @@ def make_chat_tools(
     return (
         ChatTool(
             name="list_alerts",
-            description="List eligible saved test alerts. This reads local data and makes no model calls.",
+            description=(
+                "List eligible saved test alerts with row_id, timestamp, model score and "
+                "amount_usd; total_alerts counts all eligible alerts. sort_by chooses the order: date (default, oldest first), score "
+                "(default highest first, for the riskiest alerts) or amount (default largest "
+                "transfer first). order overrides the direction: asc or desc. Amounts are in USD. "
+                "At most 20 alerts per call. Reads local data and makes no model calls."
+            ),
             parameters={
                 "type": "object",
-                "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 20}},
+                "properties": {
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "sort_by": {"type": "string", "enum": list(ALERT_SORTS)},
+                    "order": {"type": "string", "enum": ["asc", "desc"]},
+                },
                 "required": ["limit"],
                 "additionalProperties": False,
             },
@@ -419,10 +667,13 @@ def make_chat_tools(
         ChatTool(
             name="get_alert_details",
             description=(
-                "Show one alert's model score, the model's reasons, the alert transaction, related "
+                "Show one alert's model score, the model's reasons with a definition of each "
+                "feature they name (reason_definitions), the alert transaction, related "
                 "transactions from the previous 48 hours, matched regulation excerpts, and the "
-                "analyst's current decision. Makes no model calls: use it before review_alert "
-                "to answer questions about what an alert contains."
+                "analyst's current decision. saved_review is true when a completed review is "
+                "saved (read it with get_review); false only means none is saved yet. Makes no "
+                "model calls: use it before review_alert to answer questions about what an "
+                "alert contains."
             ),
             parameters={
                 "type": "object",
@@ -471,8 +722,11 @@ def make_chat_tools(
             description=(
                 "Search the saved EU AML legislation and EBA guidelines for passages matching a "
                 "query. Pass case_date (YYYY-MM-DD) to exclude versions dated after the case and "
-                "rules not yet applicable on that date. Keyword search only, not legal advice. "
-                "Reads local files and makes no model calls."
+                "rules not yet applicable on that date. Each result is the whole article the "
+                "match is in (shortened around the match when very long, marked shortened), "
+                "once per article; matched_paragraphs names the paragraphs that matched. "
+                "Keyword search only, not legal advice. Reads local files and makes no model "
+                "calls."
             ),
             parameters={
                 "type": "object",
@@ -489,6 +743,25 @@ def make_chat_tools(
                 "additionalProperties": False,
             },
             execute=_search_regulations,
+        ),
+        ChatTool(
+            name="list_my_decisions",
+            description=(
+                "List the alerts the signed-in analyst has made a decision on (escalate, "
+                "dismiss or needs_more_info), newest first: each alert once, with their latest "
+                "decision on it and whether it is still the alert's current decision; when it is "
+                "not, replaced_by says who replaced it, with which decision and when. "
+                "total_alerts counts all of them, even beyond limit. Reads saved decisions "
+                "only; it does not show which alerts had a prosecution/defense review run."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LISTED_DECISIONS}
+                },
+                "additionalProperties": False,
+            },
+            execute=lambda arguments: _list_my_decisions(store, current_analyst, arguments),
         ),
         ChatTool(
             name="record_analyst_decision",

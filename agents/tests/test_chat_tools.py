@@ -126,8 +126,11 @@ class SearchRegulationsToolTests(unittest.TestCase):
         self.assertTrue(result["passages"])
         self.assertLessEqual(len(result["passages"]), 5)
         for passage in result["passages"]:
-            self.assertTrue(passage["evidence_id"])
+            self.assertTrue(passage["evidence_ids"])
             self.assertTrue(passage["url"])
+            self.assertTrue(passage["matched_paragraphs"])
+            self.assertLessEqual(len(passage["text"]), chat_tools.MAX_ARTICLE_CHARS + 2)
+
 
     def test_invalid_arguments_return_error_results(self):
         bad_arguments = (
@@ -140,6 +143,107 @@ class SearchRegulationsToolTests(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 result = execute_tool("search_regulations", arguments, self.tools)
                 self.assertIn("error", result)
+
+
+def _hit(document_key, article, text, title="Act"):
+    """A retriever passage, as search_regulations receives it."""
+    from agents.regulation_retriever import RegulationPassage
+
+    return RegulationPassage(
+        evidence_id=f"reg-{document_key}-{text[:5]}", document_key=document_key, title=title,
+        url="https://example.eu", article=article, version="v1", applies_from="2020",
+        text=text, score=1,
+    )
+
+
+class WholeArticleTests(unittest.TestCase):
+    """search_regulations widens each hit to its article (G3) and returns each article once (G4)."""
+
+    DOCUMENTS = {
+        "act": (
+            ("Article 1", "Definitions"),
+            ("Article 1", "For the purposes of this Directive, the following apply:"),
+            ("Article 1", "(a) 'customer' means a person;"),
+            ("Article 1", "(b) 'transfer' means a payment;"),
+            ("Article 1", "SECTION 2"),
+            ("Article 2", "Member States shall require reporting."),
+            ("Article 1", "An annex that repeats the number."),
+        ),
+        "act_consolidated": (
+            ("Article 2", "Member States shall require reporting."),
+        ),
+    }
+
+    def articles(self, *hits):
+        with patch.object(chat_tools, "_document_passages", lambda key: self.DOCUMENTS[key]):
+            return chat_tools._whole_articles(hits)
+
+    def test_a_list_item_comes_with_its_article_and_stops_at_the_next_heading(self):
+        [entry] = self.articles(_hit("act", "Article 1", "(b) 'transfer' means a payment;"))
+
+        self.assertEqual(entry["text"].splitlines(), [
+            "Definitions",
+            "For the purposes of this Directive, the following apply:",
+            "(a) 'customer' means a person;",
+            "(b) 'transfer' means a payment;",
+        ])
+        self.assertFalse(entry["shortened"])
+        self.assertNotIn("annex", entry["text"])
+
+    def test_two_hits_in_one_article_are_one_entry(self):
+        entries = self.articles(_hit("act", "Article 1", "(a) 'customer' means a person;"),
+                                _hit("act", "Article 1", "(b) 'transfer' means a payment;"))
+
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(len(entries[0]["evidence_ids"]), 2)
+        self.assertEqual(entries[0]["matched_paragraphs"], ["Article 1", "Article 1"])
+
+    def test_the_same_article_in_another_version_is_shown_once(self):
+        entries = self.articles(
+            _hit("act", "Article 2", "Member States shall require reporting.", title="Act"),
+            _hit("act_consolidated", "Article 2", "Member States shall require reporting.",
+                 title="Act, consolidated"),
+        )
+
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["also_in"], ["Act, consolidated"])
+
+    def test_a_hit_that_cannot_be_found_is_returned_as_given(self):
+        [entry] = self.articles(_hit("act", "Article 9", "Text not in the document."))
+
+        self.assertEqual(entry["text"], "Text not in the document.")
+        self.assertEqual(entry["article"], "Article 9")
+
+    def test_a_long_article_keeps_its_opening_and_the_paragraphs_before_the_match(self):
+        texts = ["Title", "Lead-in sentence:"] + [f"({n}) " + "x" * 600 for n in range(10)]
+        with patch.object(chat_tools, "MAX_ARTICLE_CHARS", 1500):
+            text, shortened = chat_tools._article_text(texts, 0, [6])
+
+        self.assertTrue(shortened)
+        self.assertLessEqual(len(text), 1502)
+        self.assertTrue(text.startswith("Title"))
+        self.assertIn("(4) ", text)  # the match (position 6)
+        self.assertIn("(3) ", text)  # the paragraph just before it
+        self.assertIn("Lead-in sentence:", text)
+        self.assertNotIn("(5) ", text)  # no room left after the match
+        self.assertIn("[…]", text)
+
+    def test_amendment_markers_do_not_fill_a_shortened_article(self):
+        texts = ["Title", "▼M1", "y" * 500, "▼B", "z" * 500, "▼M2", "match"]
+        with patch.object(chat_tools, "MAX_ARTICLE_CHARS", 1020):
+            text, shortened = chat_tools._article_text(texts, 0, [6])
+
+        self.assertTrue(shortened)
+        self.assertNotIn("▼", text)  # the markers were small enough to fit, but are skipped
+        self.assertTrue(text.endswith("match"))
+
+    def test_a_shortened_article_never_cuts_the_match(self):
+        texts = ["Title"] + ["p" * 300 for _ in range(20)] + ["the matched paragraph"]
+        with patch.object(chat_tools, "MAX_ARTICLE_CHARS", 1000):
+            text, _ = chat_tools._article_text(texts, 0, [21])
+
+        self.assertLessEqual(len(text), 1000)
+        self.assertTrue(text.endswith("the matched paragraph"))
 
 
 class AlertDetailsToolTests(_TempDecisionStore):
@@ -155,8 +259,9 @@ class AlertDetailsToolTests(_TempDecisionStore):
         build.assert_called_once_with(11, store=self.store)  # The second call reuses the built case.
         self.assertEqual(result["score"], 0.9)
         self.assertEqual(result["model_reasons"], ["cross_border=1"])
+        self.assertEqual(list(result["reason_definitions"]), ["cross_border"])
         self.assertIsNone(result["current_decision"])
-        self.assertFalse(result["review_available"])
+        self.assertFalse(result["saved_review"])
         passage = result["evidence"][1]
         self.assertTrue(passage["truncated"])
         self.assertEqual(len(passage["description"]), chat_tools.MAX_PASSAGE_PREVIEW)
@@ -314,8 +419,8 @@ class GetReviewToolTests(_TempDecisionStore):
                 execute_tool("review_alert", {"row_id": 11}, self.tools)
             after = execute_tool("get_alert_details", {"row_id": 11}, self.tools)
 
-        self.assertFalse(before["review_available"])
-        self.assertTrue(after["review_available"])
+        self.assertFalse(before["saved_review"])
+        self.assertTrue(after["saved_review"])
 
     def test_invalid_row_id_returns_an_error_result(self):
         for row_id in ("11", True, None):
@@ -370,6 +475,49 @@ class RecordDecisionToolTests(_TempDecisionStore):
                 self.assertIn("error", result)
 
 
+class ListAlertsToolTests(unittest.TestCase):
+    """Sorting the saved test alerts by date, score or amount."""
+
+    def setUp(self):
+        self.tools = make_chat_tools(ParquetStore(files=()))  # list_alerts reads no store data
+
+    def list_alerts(self, **arguments):
+        result = execute_tool("list_alerts", arguments, self.tools)
+        self.assertNotIn("error", result)
+        return result
+
+    def test_default_is_oldest_first_with_amounts(self):
+        result = self.list_alerts(limit=4)
+
+        times = [alert["timestamp"] for alert in result["alerts"]]
+        self.assertEqual(times, sorted(times))
+        self.assertEqual(result["sort_by"], "date")
+        self.assertGreater(result["total_alerts"], 4)
+        self.assertTrue(all(alert["amount_usd"] is not None for alert in result["alerts"]))
+
+    def test_score_and_amount_default_to_highest_first(self):
+        for sort_by, key in (("score", "score"), ("amount", "amount_usd")):
+            with self.subTest(sort_by=sort_by):
+                values = [a[key] for a in self.list_alerts(limit=5, sort_by=sort_by)["alerts"]]
+                self.assertEqual(values, sorted(values, reverse=True))
+
+    def test_order_overrides_the_default(self):
+        values = [
+            alert["amount_usd"]
+            for alert in self.list_alerts(limit=5, sort_by="amount", order="asc")["alerts"]
+        ]
+        self.assertEqual(values, sorted(values))
+
+    def test_invalid_arguments_return_error_results(self):
+        for arguments in (
+            {"limit": 0},
+            {"limit": 21},
+            {"limit": 3, "sort_by": "name"},
+            {"limit": 3, "order": "up"},
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertIn("error", execute_tool("list_alerts", arguments, self.tools))
+
 class DecisionAnalystTests(_TempDecisionStore):
     """The decision is saved under the signed-in analyst, never a name the model gives."""
 
@@ -405,6 +553,79 @@ class DecisionAnalystTests(_TempDecisionStore):
         self.assertIn("No analyst is signed in", result["error"])
         self.assertIsNone(self.store.latest_decision(11))
 
+
+
+class ListMyDecisionsToolTests(_TempDecisionStore):
+    """The signed-in analyst's decisions: each alert once, newest first."""
+
+    def record(self, row_id, decision):
+        execute_tool(
+            "record_analyst_decision",
+            {"row_id": row_id, "decision": decision, "confirm_change": True},
+            self.tools,
+        )
+
+    def list_mine(self, **arguments):
+        return execute_tool("list_my_decisions", arguments, self.tools)
+
+    def test_no_decisions_yet(self):
+        result = self.list_mine()
+
+        self.assertEqual(result["total_alerts"], 0)
+        self.assertEqual(result["decisions"], [])
+
+    def test_each_alert_once_with_the_latest_decision_newest_first(self):
+        self.record(11, "escalate")
+        self.record(12, "dismiss")
+        self.record(11, "needs_more_info")
+
+        result = self.list_mine()
+
+        self.assertEqual(result["analyst"], self.analyst)
+        self.assertEqual(result["total_alerts"], 2)
+        self.assertEqual(
+            [(item["row_id"], item["decision"]) for item in result["decisions"]],
+            [(11, "needs_more_info"), (12, "dismiss")],
+        )
+        self.assertTrue(all(item["is_current"] for item in result["decisions"]))
+
+    def test_other_analysts_decisions_are_left_out_and_marked_when_replaced(self):
+        self.record(11, "escalate")
+        self.record(12, "escalate")
+        self.analyst = "Sam"
+        self.record(12, "dismiss")  # another analyst replaces the decision on alert 12
+        self.record(13, "dismiss")
+        self.analyst = "Alex"
+
+        result = self.list_mine()
+
+        self.assertEqual([item["row_id"] for item in result["decisions"]], [12, 11])
+        current = {item["row_id"]: item["is_current"] for item in result["decisions"]}
+        self.assertEqual(current, {12: False, 11: True})
+        replaced = {item["row_id"]: item["replaced_by"] for item in result["decisions"]}
+        self.assertIsNone(replaced[11])
+        self.assertEqual(
+            {key: replaced[12][key] for key in ("analyst", "decision")},
+            {"analyst": "Sam", "decision": "dismiss"},
+        )
+        self.assertTrue(replaced[12]["recorded_at"])
+
+    def test_limit_shortens_the_list_but_not_the_total(self):
+        for row_id in (11, 12, 13):
+            self.record(row_id, "dismiss")
+
+        result = self.list_mine(limit=2)
+
+        self.assertEqual(result["total_alerts"], 3)
+        self.assertEqual(result["shown"], 2)
+        self.assertEqual([item["row_id"] for item in result["decisions"]], [13, 12])
+
+    def test_invalid_limit_and_no_analyst_return_errors(self):
+        for limit in (0, 51, True, "5"):
+            with self.subTest(limit=limit):
+                self.assertIn("error", self.list_mine(limit=limit))
+        self.analyst = None
+        self.assertIn("No analyst is signed in", self.list_mine()["error"])
 
 if __name__ == "__main__":
     unittest.main()

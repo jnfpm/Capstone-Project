@@ -1,5 +1,7 @@
 # How to evaluate Prosecution, Defense and the Mediator
 
+The assistant chat has its own evaluation: see [chat_evaluation_criteria.md](chat_evaluation_criteria.md).
+
 - **Independent reports** use automatic checks and manual review.
 - **Debate turns** use [manual scoring in Langfuse](#debate-turns-in-langfuse) only.
   Python checks that the debate follows the rules. These checks do not score its quality.

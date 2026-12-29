@@ -14,16 +14,27 @@ store, so the tools do not know which one is in use. See
 
 Lists eligible alerts from `aml/serving/alerts.parquet`, which
 `scripts/export_serving_files.py` copies from the saved test scores with only
-`row_id`, timestamp and score: the file holds no ground-truth label. It does
-not call a language model or the store.
+`row_id`, timestamp and score: the file holds no ground-truth label. Each
+alert's amount in USD comes from `aml/serving/test_meta.parquet`, matched by
+`row_id`. It does not call a language model or the store.
 
 - **Parameters**
   - `limit` (integer, required): number of alerts to return, from 1 to 20.
+  - `sort_by` (string, optional, default `date`): `date`, `score` or
+    `amount`. The analyst can ask for the riskiest alerts (`score`) or the
+    largest transfers (`amount`).
+  - `order` (string, optional): `asc` or `desc`. Without it, `date` lists the
+    oldest first, and `score` and `amount` the highest first.
 - **Returns**
-  - `alerts`: list of objects with `row_id`, `timestamp`, and `score`.
+  - `sort_by` and `order` as used, and `total_alerts`, the number of eligible
+    alerts, so the assistant can offer to show more.
+  - `alerts`: list of objects with `row_id`, `timestamp`, `score` and
+    `amount_usd` (rounded to cents; `null` if the amount is missing).
+  - Ties are ordered by time, then by score, so the same call always returns
+    the same alerts.
 - **Failures**
-  - Returns an error if the alerts file is missing, unreadable, or the
-    requested limit is invalid.
+  - Returns an error if either file is missing or unreadable, or if `limit`,
+    `sort_by` or `order` is invalid.
 
 ## `get_alert_details`
 
@@ -37,12 +48,16 @@ read from the store.
   - `row_id` (integer, required): the prepared transaction row.
 - **Returns**
   - `alert_id`, `timestamp`, model `score` and `model_reasons`.
+  - `reason_definitions`: a plain-language definition of each feature named in
+    `model_reasons` (`agents/feature_definitions.py`, which follows the data
+    dictionary in `aml/pipeline/02_PREPROCESSING.py`).
   - `evidence`: each fact the agents would receive, with `id`, `source`,
     `reference`, `description` and `truncated`. Regulation passages are cut to
     600 characters (`truncated: true`); `search_regulations` returns full text.
   - `current_decision`: the analyst's latest decision, or `null`.
-  - `review_available`: whether a completed review of this alert is saved in the
-    store (`get_review` reads it).
+  - `saved_review`: whether a completed review of this alert is saved in the
+    store (`get_review` reads it). `false` only means none is saved yet:
+    `review_alert` can still run one.
 - **Failures**
   - Returns an error if the row is missing, is not an eligible model alert,
     required local data is unavailable, or the store cannot be reached.
@@ -138,12 +153,23 @@ the law: results are excerpts for the analyst to check.
   - `case_date` (string, optional, `YYYY-MM-DD`): leaves out source versions
     dated after the case and regulations not yet generally applicable on that
     date.
-  - `max_results` (integer, optional, 1 to 10, default 5): number of passages.
+  - `max_results` (integer, optional, 1 to 10, default 5): number of matched
+    passages to look for; hits in the same article are returned as one entry.
 - **Returns**
   - `query`, `case_date`, matched AML `topics`, a `coverage_note` listing
-    available, missing and excluded sources, and `passages`, each with
-    `evidence_id`, `title`, `article`, `version`, `applies_from`,
-    `case_date_status`, `url` and `text`.
+    available, missing and excluded sources, and `passages`, one entry per
+    article, each with `evidence_ids`, `title`, `article`,
+    `matched_paragraphs`, `version`, `applies_from`, `case_date_status`, `url`,
+    `text`, `shortened` and `also_in`.
+  - `text` is the whole article the match is in, so a list item comes with the
+    sentence that introduces it. An article longer than 4,000 characters keeps
+    its opening, the matched paragraphs and the paragraphs nearest to them, with
+    `[…]` for each gap, and `shortened: true`. Recitals are returned as matched.
+  - An article whose text is identical in another source (the 2015/849
+    directive and its consolidated version) is returned once; `also_in` names
+    the other source.
+  - The debate agents still receive the retriever's single matched passages;
+    only this chat tool widens them to the article.
 - **Failures**
   - Returns an error if the query is empty, `max_results` is out of range,
     `case_date` is not a valid date, or a legislation file cannot be read.
@@ -151,6 +177,36 @@ the law: results are excerpts for the analyst to check.
   - None. It reads local files only and makes no model calls.
 - **Retries**
   - Not needed: it has no transient network failures.
+
+## `list_my_decisions`
+
+Lists the alerts the signed-in analyst has made a decision on, so they can ask
+what they have decided so far. It reads the decision history from the store and
+keeps that analyst's decisions only.
+
+- **Parameters**
+  - `limit` (integer, optional, default 20): how many alerts to return, from 1
+    to 50.
+  - There is no analyst parameter. As with `record_analyst_decision`, the name
+    comes from the analyst signed in to the app, never from the model.
+- **Returns**
+  - `analyst`: the signed-in analyst.
+  - `total_alerts`: how many alerts they have decided on, even beyond `limit`,
+    and `shown`, how many are listed.
+  - `decisions`: newest first, each alert once, with `row_id`, the analyst's
+    latest `decision` on it, its `note`, `recorded_at` (UTC), and
+    `is_current`: `false` when a later decision, by anyone, replaced it.
+    `replaced_by`: who replaced it, with which decision and when (`analyst`,
+    `decision`, `recorded_at`); `null` while it is current.
+  - It lists saved decisions only, not alerts where a review was run.
+- **Failures**
+  - Returns an error if no analyst is signed in, `limit` is invalid, or the
+    store cannot be read.
+- **External calls**
+  - MongoDB Atlas, when `MONGODB_URI` is set. No model calls.
+- **Retries**
+  - The MongoDB driver retries a failed read once; see
+    [Failures and retries](#failures-and-retries).
 
 ## `record_analyst_decision`
 
