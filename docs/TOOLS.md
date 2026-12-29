@@ -71,15 +71,18 @@ and the mediator's assessment. A completed review is saved in the store.
     `score` and `model_reasons`, the `prosecution` and `defense` findings, the
     debate turns `defense_reply`, `prosecution_rebuttal` and `defense_response`
     (an empty list for a turn that did not happen), the `mediation`
-    assessments, and `cited_evidence`: every evidence item any turn cites.
+    assessments (each with a `debate` line written by code from the recorded
+    positions), `mediation_open_questions` (questions for the whole case),
+    `mediation_summary` (the mediator's short case summary), and
+    `cited_evidence`: every evidence item any turn cites.
   - `from_saved_review`: `true` when the review comes from the store.
   - `warning`, only when the review is incomplete or could not be saved.
 - **Complete and incomplete reviews**
   - A review is complete when the debate ended with `max_rounds_reached` or
     `no_pending_objections` and the mediator assessed it.
-  - If a debate turn fails, the result has `complete: false`, names the
-    `failed_stage`, keeps only the turns that passed validation, has no
-    mediation, and is not saved.
+  - If a debate turn fails, or the mediator fails twice, the result has
+    `complete: false`, names the `failed_stage`, keeps only the turns that
+    passed validation, has no mediation, and is not saved.
 - **Failures**
   - Returns an error if the row is missing, is not an eligible model alert,
     required local data is unavailable, the store cannot be reached, or a
@@ -88,7 +91,8 @@ and the mediator's assessment. A completed review is saved in the store.
     `warning`: the model calls are not thrown away.
 - **External calls**
   - A new review can make up to 18 model calls, in addition to the chat
-    request. The application asks the user to agree to the provider-data
+    request, and more if a rejected debate turn or mediator answer is asked
+    again. The application asks the user to agree to the provider-data
     notice before enabling chat. A saved review makes none.
 - **Saved reviews**
   - Saved in the store (`reviews` in MongoDB, or the local SQLite file), so
@@ -96,8 +100,10 @@ and the mediator's assessment. A completed review is saved in the store.
     edited; the newest one is current, and it is reused even if the model in
     `.env` changes later.
 - **Retries**
-  - The tool is not automatically retried. The provider SDK retries temporary
-    network errors itself. Repeating a failed or incomplete review makes new
+  - The tool is not automatically retried. Inside the review, each debate turn
+    and the mediator are asked once more if the answer is rejected or the call
+    fails; the mediator's second attempt is told why its first answer was
+    rejected. The provider SDK retries temporary network errors itself. Repeating a failed or incomplete review makes new
     provider calls and incurs additional cost.
 
 ## `get_review`

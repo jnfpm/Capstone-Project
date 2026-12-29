@@ -32,6 +32,11 @@ class Observation:
         if self._inner is not None:
             self._inner.update(**_apply_content_policy(attributes))
 
+    @property
+    def trace_id(self) -> str | None:
+        """The Langfuse trace ID, or None when tracing is off."""
+        return getattr(self._inner, "trace_id", None)
+
 
 def _apply_content_policy(attributes: dict[str, Any]) -> dict[str, Any]:
     """Replace prompts and responses when TRACE_CONTENT is false."""

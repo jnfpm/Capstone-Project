@@ -15,8 +15,9 @@ All debate turns and the mediator receive that combined case. Access it through
 The service runs a mediated debate by default. Use `mediate=False` for two
 independent investigations only. A successful live investigation uses up to
 six model calls per role before drafting, including the closing response.
-Two drafts and two edits bring the maximum to 16, then two or three debate calls
-and one mediation bring it to at most 20. Chat calls and SDK retries are separate.
+Two drafts and two edits bring the maximum to 16. Two or three debate turns and
+one mediation follow, and each of them may be asked a second time (see below), so
+the maximum is 24. Chat calls and SDK retries are separate.
 
 Offline scripts that inject a two-argument `text_generator` keep the original
 fixed-packet workflow and do not call investigation providers. To test the
@@ -31,11 +32,17 @@ facts neither report cited. No turn can call investigation tools.
 1. **Defense reply** receives both reports and selects relevant Prosecution
    findings. It can agree, qualify or disagree. Silence never implies agreement.
 2. **Prosecution rebuttal** always follows a valid reply, even after agreement.
-   It sees only the selected findings and their replies. It must answer every
-   objection and may respond to agreements. Each turn has at least one entry.
+   It sees only the selected findings and their replies. It is asked to answer
+   every objection and may respond to agreements. Each turn has at least one entry.
 3. **Final Defense response** belongs to round two. It sees only pending
    findings with their original claim, reply and rebuttal. One call covers
    all pending points. The orchestrator decides which ones need a response.
+
+A skipped point does not stop the debate; a wrong one does. If the rebuttal
+skips an objection, or the final response skips a pending finding, the valid
+turns are kept and the mediator is told which points had no reply. Silence is
+never read as agreement or concession. Replies to unknown or closed findings,
+repeated findings and unknown evidence IDs are still rejected.
 
 | Prosecution | Defense agreed | Defense qualified or disagreed |
 |---|---|---|
@@ -54,8 +61,18 @@ Absent turns are `None`. Both successful paths complete two rounds.
 - `no_pending_objections` skips only the final Defense response.
 - `max_rounds_reached` means Defense completed its final response.
 - `error` preserves validated turns, `failed_stage` and `rounds_completed`.
-  An invalid answer is never sent back for correction. Automatic mediation
-  is skipped. Initial report and mediator failures still propagate separately.
+  Automatic mediation is skipped. Initial report failures still propagate separately.
+
+A rejected or failed turn is asked once more with the same prompt. In validation
+run 3254461 v5 one made-up evidence key out of 65 rejected the defense reply and
+stopped the debate. The mediator also gets a second attempt, but if validation
+rejected its first answer, the retry prompt ends with that validation message
+(for example "missing: 2, 3") and names every finding to assess. In test run
+4208632 v2 the same prompt, sent twice, assessed only finding 1 of 3 both times.
+The rejected answer itself is never sent back, and `error` means both attempts
+failed. Each
+attempt is its own step in the trace, with its number and, if rejected, the
+exact validation message.
 
 `run_mediated_debate()` adds one assessment call after a successful debate.
 The mediator receives all turns and both reports. It assesses every original
@@ -69,6 +86,36 @@ material part of the claim or disproves a required premise; it does not prove
 the opposite. Missing or conflicting evidence is `inconclusive`, and that
 outcome must name at least one open question. The mediator does not determine
 guilt, innocence or whether an investigation should close.
+
+When a finding is an overall assessment or recommendation, such as "further
+review is warranted", the mediator rates only the facts and limitations it
+relies on and says that the decision to act belongs to the analyst.
+
+Each mediator finding has a `debate` sentence on how the debate treated it, for
+example "Debate: Defense qualified it; Prosecution did not reply to the
+objection." The code writes it from the recorded positions (`debate_record` in
+`contracts.py`), not the model, so it cannot misreport them. When the model
+wrote it, it called skipped points "maintained" (validation runs 3519372 v4 and
+3391195). The model still says which argument the evidence confirms or
+contradicts. Silence is not agreement, and a skipped objection is not a
+concession.
+
+The model answers findings as named keys, `finding_1` to `finding_N`, all
+required by the JSON schema that `mediation_json_schema` builds for each case.
+With a list, the schema can only require one item, and in test run 4208632 v2
+the model closed the list after finding 1 of 3 on both attempts. Structured
+output cannot leave out a required key, so every finding is assessed. The code
+turns the keys back into the numbered list; scripted answers may still use the
+list.
+
+`MediatorResolution` also has case-level fields. `open_questions` holds the
+questions that apply to the whole case (ownership, purpose of the transfers,
+fuller history) once; a finding's own `open_questions` hold only questions
+specific to it. `summary` is two to four sentences on the outcomes, with no
+new facts (no amounts, dates or accounts) and no recommendation to file,
+escalate or close. Both are required. Validation rejects a summary that does not have two to four
+sentences (`summary_sentences` in `contracts.py`), and the mediator tries once
+more: validation run 3519372 v5 returned "x" and run 3271585 five sentences.
 
 The JSON schema and citation/target checks are in `contracts.py`; mediator
 instructions and prompt construction are in `prompts.py`; parsing and model
@@ -164,7 +211,7 @@ print(result.defense)
 ```
 
 The prepared-data service includes both debate rounds and the mediator assessment by
-default (up to 20 provider calls). Use `mediate=False` to request only the two
+default (up to 24 provider calls). Use `mediate=False` to request only the two
 independent reports:
 
 ```python

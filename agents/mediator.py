@@ -17,6 +17,7 @@ def create_resolution(
     debate: DebateResult,
     *,
     text_generator: TextGenerator | None = None,
+    rejected: str | None = None,
 ) -> MediatorResolution:
     """Assess debate conclusions without treating either side as evidence."""
     if (
@@ -35,4 +36,5 @@ def create_resolution(
         response=debate.defense_response,
         stop_reason=debate.stop_reason,
         text_generator=text_generator,
+        rejected=rejected,
     )

@@ -308,8 +308,20 @@ def build_followup_prompt(
             thread["prosecution_rebuttal"] = asdict(latest[number])
         threads.append(thread)
 
+    # The one-reply example and "at least one reply" read as permission to skip points.
+    # In validation run 3254461 v2 the final defense answered one of two pending
+    # findings, validation rejected it, and the mediator never ran.
+    required = ""
+    if rebuttal is not None:
+        numbers = ", ".join(str(number) for number in targets)
+        required = (
+            f"Reply to every finding listed below, once each: {numbers}. "
+            "A response that skips one is rejected.\n\n"
+        )
+
     return (
         f"{_reply_format(speaker, targets[0])}"
+        f"{required}"
         f"Arguments under discussion:\n{json.dumps(threads, ensure_ascii=False)}\n\n"
         f"Original evidence:\n{evidence_json}"
     )
@@ -342,12 +354,62 @@ MEDIATOR_SYSTEM_PROMPT = (
     "the finding cannot be resolved. Do not use not_supported just because a "
     "record is missing. State why and list specific open questions.\n\n"
     "Give every prosecution finding exactly one assessment, including findings "
-    "where the two sides agree. Cite original evidence for every factual detail. "
-    "Consolidate unresolved evidence gaps in open_questions; an inconclusive "
-    "outcome must include at least one concrete question. Missing information is "
+    "where the two sides agree. "
+    # Validation run 3254461: the sides converged after the rebuttal. Agreement
+    # must not replace checking the evidence, nor leave the analyst without a view.
+    "Agreement between the sides is not evidence: check the agreed claim against "
+    "the original evidence and state your own assessment. "
+    "Cite original evidence for every factual detail. "
+    "Missing information is "
     "not evidence of misconduct. A model score is not proof of wrongdoing. "
     "When legal sources are supplied, check their effective date and legal status, "
-    "and do not apply later law retroactively. Return only the requested JSON."
+    "and do not apply later law retroactively.\n\n"
+    # Short keys such as E12 are translated back only inside evidence_ids. In
+    # the text they would mean nothing to the analyst (validation run 3519372).
+    "Write evidence keys such as E12 only in evidence_ids. Never write them in "
+    "the assessment, open_questions or summary text; describe the facts in words instead.\n"
+    # The reports already follow this rule (EVIDENCE_CHECK). In validation run
+    # 3519372 v2 the mediator stated who paid whom without citing the accounts.
+    "Each assessment cites, in its own evidence_ids, every transfer it describes: "
+    "the timestamp, the amount and currency, and for any statement of who paid "
+    "whom both endpoints (sender and recipient) of that transfer.\n"
+    # Validation run 3519372 said the lookups were truncated but not what that
+    # does to the figures the analyst reads.
+    "If a history lookup was truncated or covers only part of the accounts, say "
+    "that any counts or totals drawn from it are partial, and name the records "
+    "the analyst still needs to check.\n"
+    # In validation runs 3519372 v2 and 3254461 v6 the last finding was "further
+    # review is warranted" and was rated supported, which reads as the mediator
+    # endorsing action. In 3519372 the mediator itself called it a recommendation.
+    "Some prosecution findings are an overall assessment or a recommendation, "
+    "for example that further review is warranted. Whether to act on it is not a "
+    "fact the evidence can prove. Rate only the factual statements and stated "
+    "limitations the finding relies on, and say in the assessment that the "
+    "decision to act belongs to the analyst.\n"
+    # The code adds each finding's debate positions (P13). Until then the model
+    # wrote them (P11, P12) and misreported them in validation runs 3519372 v4
+    # and 3391195. The model still weighs the arguments.
+    "The code adds to each finding a sentence on the recorded debate positions, so "
+    "do not restate who agreed, qualified, maintained or revised. Instead, say "
+    "which Defense or Prosecution argument the evidence confirms or contradicts. "
+    "If Defense did not address a finding, its silence is not agreement, and if "
+    "Prosecution did not reply to an objection, its silence is not a concession.\n"
+    # The same runs asked about ownership and purpose under every finding.
+    "Put questions that apply to the whole case, such as account ownership, the "
+    "purpose of the transfers or fuller transaction history, once in the "
+    "top-level open_questions. A finding's own open_questions hold only questions "
+    "specific to that finding. Never repeat a question, even reworded, in another "
+    "finding or at the top level. An inconclusive finding still names at least "
+    "one question specific to it.\n"
+    # Until now the analyst got only per-finding outcomes, with no view of the case.
+    # Validation run 3271585 wrote a five-sentence summary.
+    "After the findings, write summary: two to four sentences, never more than "
+    "four, for the analyst on "
+    "which findings the evidence supports, where it is limited or disputed, and "
+    "what remains open. The summary adds no new facts: do not state amounts, "
+    "dates or accounts in it, since those belong in the cited assessments. It "
+    "does not decide guilt or innocence and does not recommend filing, escalating "
+    "or closing the case. Return only the requested JSON."
 )
 
 
@@ -359,24 +421,82 @@ def build_mediator_prompt(
     rebuttal: ProsecutionRebuttal | None = None,
     response: DefenseReply | None = None,
     stop_reason: str | None = None,
+    *,
+    unanswered: set[int] | None = None,
+    unrebutted: set[int] | None = None,
+    rejected: str | None = None,
 ) -> str:
-    """Provide the mediator with both positions, clearly separated from evidence."""
+    """Provide the mediator with both positions, clearly separated from evidence.
+
+    rejected is the validation error of the previous answer, when this is a retry.
+    """
     arguments = _numbered_findings(prosecution)
+    # Name every finding to assess (test run 4208632 v2 stopped after finding 1).
+    every = [str(number) for number in range(1, len(prosecution.findings) + 1)]
+    targets = every[0] if len(every) == 1 else ", ".join(every[:-1]) + " and " + every[-1]
     example = {
         "agent": "mediator",
-        "findings": [
-            {
-                "prosecution_finding": 1,
+        # One key per prosecution finding, required by the schema (test run 4208632 v2).
+        "findings": {
+            "finding_1": {
                 "outcome": "inconclusive",
                 "assessment": "The supplied evidence does not resolve this claim.",
                 "evidence_ids": ["exact-evidence-id"],
-                "open_questions": ["What additional record would resolve the gap?"],
+                "open_questions": ["What record specific to this finding would resolve the gap?"],
             }
-        ],
+        },
+        "open_questions": ["What question applies to the whole case?"],
+        "summary": "Two to four sentences on the outcomes above, with no new facts.",
     }
+    # Defense may skip findings in its reply (validation run 3519372 v3).
+    skipped = ""
+    addressed = {item.prosecution_finding for item in reply.replies}
+    unaddressed = [number for number in range(1, len(prosecution.findings) + 1)
+                   if number not in addressed]
+    if unaddressed:
+        numbers = ", ".join(str(number) for number in unaddressed)
+        skipped = (
+            f"Findings the defense reply did not address: {numbers}.\n"
+        )
+    # The final defense turn may skip a pending point (validation run 3254461).
+    if unanswered:
+        numbers = ", ".join(str(number) for number in sorted(unanswered))
+        skipped += (
+            f"Pending findings with no final defense response: {numbers}. "
+            "Assess them from the turns above; the missing reply is not agreement.\n"
+        )
+    # Findings the rebuttal did not reply to, whatever Defense said
+    # (validation runs 3519372 v4 and 3391195).
+    if rebuttal is not None:
+        replied = {item.prosecution_finding for item in rebuttal.replies}
+        silent = [number for number in range(1, len(prosecution.findings) + 1)
+                  if number not in replied]
+        if silent:
+            numbers = ", ".join(str(number) for number in silent)
+            skipped += (
+                f"Findings the prosecution rebuttal did not reply to: {numbers}.\n"
+            )
+    # The rebuttal may skip a defense objection (validation run 3254461 v4).
+    if unrebutted:
+        numbers = ", ".join(str(number) for number in sorted(unrebutted))
+        skipped += (
+            f"Defense objections with no prosecution rebuttal: {numbers}. "
+            "The prosecution's silence is not a concession.\n"
+        )
+    # On a retry, say why the previous answer was rejected; resending the same
+    # prompt repeated the same mistake in test run 4208632 v2.
+    retry = ""
+    if rejected:
+        retry = (
+            f"\n\nYour previous answer was rejected: {rejected} Answer again in full, "
+            f"with one mediation finding for each of findings {targets}, then the "
+            "case-level open_questions and summary."
+        )
     return (
         "Assess each numbered prosecution finding using the original evidence. "
-        "Return exactly one mediation finding per prosecution finding.\n"
+        "Return exactly one mediation finding per prosecution finding, then the "
+        f"case-level open_questions and summary. Assess findings {targets}, "
+        "one item each.\n"
         f"Response format:\n{json.dumps(example)}\n\n"
         f"Prosecution arguments (not evidence):\n{json.dumps(arguments, ensure_ascii=False)}\n\n"
         f"Independent defense report (not evidence):\n"
@@ -385,5 +505,7 @@ def build_mediator_prompt(
         f"Prosecution rebuttal:\n{json.dumps(asdict(rebuttal) if rebuttal else None)}\n"
         f"Final defense response:\n{json.dumps(asdict(response) if response else None)}\n"
         f"Debate stop reason: {stop_reason}\n"
+        f"{skipped}"
         f"Original evidence:\n{evidence_json}"
+        f"{retry}"
     )

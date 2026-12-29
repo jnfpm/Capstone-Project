@@ -76,6 +76,7 @@ class DebateTests(unittest.TestCase):
             self.assertEqual(threads[-1]["original"]["claim"], "Original 3")
 
     def test_invalid_first_reply_stops_before_prosecution(self):
+        # Each turn is asked twice; the debate stops when both answers are rejected.
         for bad in (
             "bad json", turn("defense"), turn("defense", (True, "agree")),
             turn("defense", (1, "maintain")), turn("prosecution", (1, "agree")),
@@ -88,20 +89,115 @@ class DebateTests(unittest.TestCase):
                 self.assertEqual(result.failed_stage, "defense_reply")
                 self.assertIsNone(result.defense_reply)
                 self.assertEqual(result.rounds_completed, 0)
-                self.assertEqual(generate.call_count, 1)
+                self.assertEqual(generate.call_count, 2)
 
-    def test_prosecution_cannot_skip_objections_or_add_unmentioned_findings(self):
-        for points in ([(1, "maintain")], [(2, "withdraw")], [(1, "revise"), (2, "maintain"), (3, "withdraw")]):
+    def test_prosecution_cannot_add_unmentioned_findings(self):
+        # Skipping an objection is no longer a failure; answering an unmentioned finding still is.
+        for points in ([(1, "revise"), (2, "maintain"), (3, "withdraw")],):
             with self.subTest(points=points):
                 generate = Mock(side_effect=[
                     turn("defense", (1, "disagree"), (2, "qualify")),
+                    turn("prosecution", *points),
                     turn("prosecution", *points),
                 ])
                 result = run_debate(self.context, text_generator=generate)
                 self.assertEqual(result.failed_stage, "prosecution_rebuttal")
                 self.assertIsNotNone(result.defense_reply)
                 self.assertIsNone(result.prosecution_rebuttal)
-                self.assertEqual(generate.call_count, 2)
+                self.assertEqual(generate.call_count, 3)
+
+    def test_rejected_turn_is_tried_once_more(self):
+        # Validation run 3254461 v5: one made-up evidence key rejected the defense
+        # reply and the debate stopped. A second attempt at each turn now continues it.
+        made_up = turn("defense", (1, "qualify"), citation="made-up")
+        for stage, answers in (
+            ("defense_reply", [
+                made_up,
+                turn("defense", (1, "qualify")),
+                turn("prosecution", (1, "maintain")),
+                turn("defense", (1, "qualify")),
+            ]),
+            ("prosecution_rebuttal", [
+                turn("defense", (1, "qualify")),
+                turn("prosecution", (1, "maintain"), citation="made-up"),
+                turn("prosecution", (1, "maintain")),
+                turn("defense", (1, "qualify")),
+            ]),
+            ("defense_response", [
+                turn("defense", (1, "qualify")),
+                turn("prosecution", (1, "maintain")),
+                made_up,
+                turn("defense", (1, "qualify")),
+            ]),
+        ):
+            with self.subTest(stage=stage):
+                generate = Mock(side_effect=answers)
+                result = run_debate(self.context, text_generator=generate)
+                self.assertEqual(result.stop_reason, "max_rounds_reached")
+                self.assertIsNone(result.failed_stage)
+                self.assertEqual(result.rounds_completed, 2)
+                self.assertEqual(generate.call_count, 4)
+                # The second attempt gets the same prompt; the rejected answer is not shown.
+                retried = [call.args for call in generate.call_args_list]
+                self.assertEqual(len(set(retried)), 3)
+                for turn_result in (result.defense_reply, result.prosecution_rebuttal,
+                                    result.defense_response):
+                    self.assertEqual(turn_result.replies[0].evidence_ids, ["tx"])
+
+    @patch("agents.orchestrator.create_mediator_resolution")
+    def test_retried_debate_reaches_the_mediator(self, mediate):
+        generate = Mock(side_effect=[
+            turn("defense", (1, "agree"), citation="made-up"),
+            turn("defense", (1, "agree")),
+            turn("prosecution", (1, "maintain")),
+        ])
+        with patch("agents.orchestrator.validate_mediation"):
+            result = run_mediated_debate(self.context, text_generator=generate)
+        self.assertEqual(result.debate.stop_reason, "no_pending_objections")
+        mediate.assert_called_once()
+        self.assertIs(result.mediation, mediate.return_value)
+
+    def test_mediator_assesses_findings_the_defense_skipped(self):
+        # Mediator plan, step 01: every original finding is assessed once, even if
+        # Defense never discussed it. Validation run 3519372 v2 did this live:
+        # Defense replied only to finding 1 of 3.
+        def mediation(*numbers):
+            return json.dumps({
+                "agent": "mediator",
+                "findings": [
+                    {"prosecution_finding": number, "outcome": "supported",
+                     "assessment": f"Finding {number} matches the record.",
+                     "evidence_ids": ["tx"], "open_questions": []}
+                    for number in numbers
+                ],
+                "open_questions": [],
+                "summary": "The findings match the records. Nothing remains open.",
+            })
+
+        debate = [
+            turn("defense", (1, "qualify")),
+            turn("prosecution", (1, "maintain")),
+            turn("defense", (1, "qualify")),
+        ]
+        # The first answer assesses only the discussed finding and is rejected; the
+        # second assesses all three and is accepted.
+        generate = Mock(side_effect=[*debate, mediation(1), mediation(1, 2, 3)])
+        result = run_mediated_debate(self.context, text_generator=generate)
+
+        self.assertEqual(result.debate.stop_reason, "max_rounds_reached")
+        self.assertEqual([r.prosecution_finding for r in result.debate.defense_reply.replies], [1])
+        self.assertIsNone(result.debate.failed_stage)
+        self.assertEqual(
+            [f.prosecution_finding for f in result.mediation.findings], [1, 2, 3]
+        )
+        self.assertEqual(generate.call_count, 5)
+        # The mediator sees the undiscussed findings, not only the debated one.
+        prompt = generate.call_args_list[3].args[1]
+        arguments = prompt.split("Prosecution arguments (not evidence):\n")[1].split("\n\n")[0]
+        self.assertEqual(
+            [item["claim"] for item in json.loads(arguments)],
+            ["Original 1", "Original 2", "Original 3"],
+        )
 
     def test_unexpected_code_error_is_visible(self):
         # A bug in our code should not look like a rejected model response.
@@ -111,12 +207,14 @@ class DebateTests(unittest.TestCase):
 
     @patch("agents.orchestrator.create_mediator_resolution")
     def test_failed_final_turn_preserves_valid_work_without_mediation(self, mediate):
-        for bad in (RuntimeError("provider unavailable"), turn("defense", (1, "agree")),
+        # Skipping a pending point is no longer a failure; answering a closed one still is.
+        for bad in (RuntimeError("provider unavailable"),
                     turn("defense", (2, "agree"), (3, "agree"), (1, "agree"))):
             with self.subTest(bad=bad):
                 generate = Mock(side_effect=[
                     turn("defense", (1, "qualify"), (2, "qualify"), (3, "agree")),
                     turn("prosecution", (1, "maintain"), (2, "revise"), (3, "withdraw")),
+                    bad,
                     bad,
                 ])
                 result = run_mediated_debate(self.context, text_generator=generate)
@@ -126,5 +224,5 @@ class DebateTests(unittest.TestCase):
                 self.assertIsNotNone(result.debate.prosecution_rebuttal)
                 self.assertIsNone(result.debate.defense_response)
                 self.assertIsNone(result.mediation)
-                self.assertEqual(generate.call_count, 3)
+                self.assertEqual(generate.call_count, 4)
                 mediate.assert_not_called()

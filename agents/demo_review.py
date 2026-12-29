@@ -75,6 +75,10 @@ def demo_text_generator() -> TextGenerator:
                         "open_questions": ["Is there earlier activity between these accounts?"],
                     },
                 ],
+                # The mediator also answers for the whole case (two to four sentences).
+                "open_questions": ["Who owns the accounts involved?"],
+                # The demo note goes first: the sentence count needs a full stop before a capital.
+                "summary": f"{DEMO_NOTE} The first point is partly supported. The second stays open.",
             })
         if "responding to Defense" in system_prompt:
             # Defense objected to both points: revise the first (it stays open for one more

@@ -3,6 +3,7 @@
 import sqlite3
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,7 +44,7 @@ def _fake_case(row_id=11):
     )
 
 
-def _fake_review(row_id=11, *, failed_stage=None):
+def _fake_review(row_id=11, *, failed_stage=None, mediator_failed=False):
     """A mediated review that ended after the prosecution rebuttal, as the orchestrator returns it.
     With failed_stage, the debate stopped there: no mediation, as run_mediated_debate does."""
     finding = Finding(claim="A test claim.", evidence_ids=["alert-11-amount"])
@@ -75,10 +76,14 @@ def _fake_review(row_id=11, *, failed_stage=None):
             rounds_completed=2,
             stop_reason="no_pending_objections",
         )
-        mediation = MediatorResolution(
+        mediation = None if mediator_failed else MediatorResolution(
             "mediator",
             [MediatorFinding(1, "not_supported", "One transfer.", ["alert-11-amount"], [])],
+            open_questions=["Who owns the accounts?"],
+            summary="The finding is not supported. Ownership remains open.",
         )
+        if mediator_failed:  # the debate ended well, then the mediator failed twice
+            debate = replace(debate, failed_stage="mediator")
     return AlertReview(
         alert_id=str(row_id),
         score=0.9,
@@ -222,6 +227,42 @@ class SavedReviewTests(_TempDecisionStore):
         self.assertEqual(review.call_count, 2)  # nothing was saved, so it runs again
         self.assertFalse(second["from_saved_review"])
         self.assertIsNone(self.store.latest_review(11))
+
+    def test_the_review_keeps_the_case_summary_and_case_questions(self):
+        with patch("agents.service.review_alert", return_value=_fake_review()):
+            result = execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        self.assertEqual(
+            result["mediation_summary"], "The finding is not supported. Ownership remains open."
+        )
+        self.assertEqual(result["mediation_open_questions"], ["Who owns the accounts?"])
+
+    def test_a_mediator_that_failed_twice_is_marked_and_never_saved(self):
+        # Test run 4208632 v2: the debate finished, but the mediator gave no assessment.
+        with patch(
+            "agents.service.review_alert", return_value=_fake_review(mediator_failed=True)
+        ) as review:
+            first = execute_tool("review_alert", {"row_id": 11}, self.tools)
+            execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        self.assertFalse(first["complete"])
+        self.assertIn("stopped at mediator", first["warning"])
+        self.assertIsNone(first["mediation_summary"])
+        self.assertEqual(review.call_count, 2)
+        self.assertIsNone(self.store.latest_review(11))
+
+    def test_the_case_page_does_not_keep_a_review_without_an_assessment(self):
+        chat_tools._REVIEW_CACHE.clear()
+        with patch(
+            "agents.service.review_alert",
+            side_effect=[_fake_review(mediator_failed=True), _fake_review()],
+        ) as review:
+            chat_tools.run_review(11, self.store)
+            self.assertIsNone(chat_tools.saved_review(11))
+            chat_tools.run_review(11, self.store)
+
+        self.assertEqual(review.call_count, 2)
+        self.assertIsNotNone(chat_tools.saved_review(11))
 
     def test_a_failed_review_is_not_saved(self):
         with patch(

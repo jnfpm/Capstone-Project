@@ -1,7 +1,8 @@
 """Shared evidence and response types used by the agents."""
 
+import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 # Keep evidence sources consistent across all agent responses.
@@ -108,6 +109,10 @@ class MediatorFinding:
     assessment: str
     evidence_ids: list[str]
     open_questions: list[str]
+    # How the debate treated the finding, written by the code from the recorded
+    # positions, never by the model. In validation runs 3519372 v4 and 3391195
+    # the model wrote "Prosecution maintained it" for points the rebuttal skipped.
+    debate: str = ""
 
 
 @dataclass(frozen=True)
@@ -116,6 +121,11 @@ class MediatorResolution:
 
     agent: Literal["mediator"]
     findings: list[MediatorFinding]
+    # Questions for the whole case, asked once instead of under every finding
+    # (validation runs 3519372 v2 and 3254461 v6 repeated them per finding).
+    open_questions: list[str] = field(default_factory=list)
+    # A short case-level synthesis of the outcomes above, for the analyst.
+    summary: str = ""
 
 
 # Keep target range checks in Python: Anthropic structured outputs reject the
@@ -201,10 +211,43 @@ MEDIATION_JSON_SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        # Written after the findings, so the model assesses each point first.
+        "open_questions": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string", "minLength": 1},
     },
-    "required": ["agent", "findings"],
+    "required": ["agent", "findings", "open_questions", "summary"],
     "additionalProperties": False,
 }
+
+
+def mediation_json_schema(finding_count: int) -> dict:
+    """The mediation schema with one named, required entry per prosecution finding.
+
+    A list can only require one item, and in test run 4208632 v2 the model closed
+    the list after finding 1 of 3, twice. Structured output cannot leave out a
+    required key, so the answer cannot end before every finding is assessed.
+    The finding number comes from the key, as in finding_2.
+    """
+    item = MEDIATION_JSON_SCHEMA["properties"]["findings"]["items"]
+    entry = {
+        **item,
+        "properties": {
+            name: rule for name, rule in item["properties"].items()
+            if name != "prosecution_finding"
+        },
+        "required": [name for name in item["required"] if name != "prosecution_finding"],
+    }
+    keys = [f"finding_{number}" for number in range(1, finding_count + 1)]
+    findings = {
+        "type": "object",
+        "properties": {key: entry for key in keys},
+        "required": keys,
+        "additionalProperties": False,
+    }
+    return {
+        **MEDIATION_JSON_SCHEMA,
+        "properties": {**MEDIATION_JSON_SCHEMA["properties"], "findings": findings},
+    }
 
 
 def validate_reply(
@@ -249,12 +292,15 @@ def _validate_turn(turn, speaker: AgentName, targets: set[int], evidence: Sequen
 def pending_findings(
     first: DefenseReply, rebuttal: ProsecutionRebuttal, evidence: Sequence[Evidence]
 ) -> set[int]:
-    """Validate the rebuttal and apply the stopping rule without another model call."""
+    """Validate the rebuttal and apply the stopping rule without another model call.
+
+    A skipped objection is not an error (validation run 3254461 v4): it stays out
+    of the final turn, since Defense has nothing new to answer, and the mediator
+    is told about it through unrebutted_objections.
+    """
     positions = {item.prosecution_finding: item.position for item in first.replies}
-    answered = _validate_turn(rebuttal, "prosecution", set(positions), evidence)
+    _validate_turn(rebuttal, "prosecution", set(positions), evidence)
     objections = {number for number, position in positions.items() if position != "agree"}
-    if objections - answered:
-        raise ValueError("Prosecution must answer every objection.")
 
     # A revision always needs review. A withdrawn point never needs another reply.
     return {
@@ -264,12 +310,66 @@ def pending_findings(
     }
 
 
+def unrebutted_objections(first: DefenseReply, rebuttal: ProsecutionRebuttal) -> set[int]:
+    """Defense objections (qualify or disagree) that the rebuttal did not answer."""
+    objections = {item.prosecution_finding for item in first.replies if item.position != "agree"}
+    return objections - {item.prosecution_finding for item in rebuttal.replies}
+
+
+def summary_sentences(text: str) -> int:
+    """Count sentences: text that ends in . ! or ? before a capital letter or the end.
+
+    The summary states no amounts or dates, so a full stop inside a number is rare.
+    """
+    return len(re.findall(r"\w[^.!?]*[.!?]+(?=\s+[A-Z(\"']|\s*$)", text.strip()))
+
+
+_DEFENSE_WORDS = {"agree": "agreed", "qualify": "qualified it", "disagree": "disagreed"}
+_PROSECUTION_WORDS = {"maintain": "maintained it", "revise": "revised it", "withdraw": "withdrew it"}
+
+
+def debate_record(
+    number: int,
+    reply: DefenseReply,
+    rebuttal: ProsecutionRebuttal | None = None,
+    response: DefenseReply | None = None,
+) -> str:
+    """One sentence on how the debate treated a finding, from the recorded positions only."""
+    def position(turn, target):
+        if turn is None:
+            return None
+        return next((item.position for item in turn.replies if item.prosecution_finding == target), None)
+
+    first = position(reply, number)
+    defense = f"Defense {_DEFENSE_WORDS[first]}" if first else "Defense did not address it"
+    final = position(response, number)
+    if final:
+        defense += f", then {_DEFENSE_WORDS[final].removesuffix(' it')} in its final response"
+
+    answer = position(rebuttal, number)
+    if answer:
+        prosecution = f"Prosecution {_PROSECUTION_WORDS[answer]}"
+    elif rebuttal is None:
+        prosecution = "Prosecution had no rebuttal turn"
+    elif first in ("qualify", "disagree"):
+        prosecution = "Prosecution did not reply to the objection"
+    else:
+        prosecution = "Prosecution did not reply"
+    return f"Debate: {defense}; {prosecution}."
+
+
 def validate_final_response(
     response: DefenseReply, pending: set[int], evidence: Sequence[Evidence]
-) -> None:
-    """The last turn closes every pending thread exactly once."""
-    if _validate_turn(response, "defense", pending, evidence) != pending:
-        raise ValueError("Defense must answer every pending finding.")
+) -> set[int]:
+    """Check the last turn and return the pending findings it left unanswered.
+
+    Each reply must still target a pending finding once and cite real evidence.
+    A skipped point is not an error: in validation run 3254461 the sides had
+    already converged, Defense answered one of two pending points, and the whole
+    review stopped before the mediator. The mediator now assesses every finding
+    and is told which points had no final reply.
+    """
+    return pending - _validate_turn(response, "defense", pending, evidence)
 
 
 def validate_mediation(
@@ -335,7 +435,26 @@ def validate_mediation(
         )
 
     if seen_targets != expected_targets:
-        raise ValueError("mediation must assess every prosecution finding.")
+        # Name the gap, so the retry can tell the model what to add
+        # (test run 4208632 v2 assessed only finding 1 of 3, twice).
+        missing = ", ".join(str(number) for number in sorted(expected_targets - seen_targets))
+        raise ValueError(
+            f"mediation must assess every prosecution finding; missing: {missing}."
+        )
+    if not isinstance(resolution.summary, str) or not resolution.summary.strip():
+        raise ValueError("mediation needs a case summary.")
+    # The prompt asks for two to four sentences, but validation run 3519372 v5
+    # returned "x" and run 3271585 returned five. A rejected answer is retried.
+    sentences = summary_sentences(resolution.summary)
+    if not 2 <= sentences <= 4:
+        raise ValueError(
+            f"the case summary must have two to four sentences, not {sentences}."
+        )
+    if not isinstance(resolution.open_questions, list) or any(
+        not isinstance(question, str) or not question.strip()
+        for question in resolution.open_questions
+    ):
+        raise ValueError("mediation has an invalid case open question.")
 
 
 def validate_report(report: AgentReport, evidence: Sequence[Evidence]) -> None:

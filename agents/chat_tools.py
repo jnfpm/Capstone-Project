@@ -35,8 +35,12 @@ MAX_CACHED_ALERTS = 32  # Bound memory used by cached cases.
 COMPLETE_STOP_REASONS = ("max_rounds_reached", "no_pending_objections")
 
 # Built cases, shared by every conversation in this process and cleared when the app restarts.
-# Reviews are not kept here: completed ones are saved in the store, which outlives a restart.
+# The assistant's reviews are not kept here: completed ones are saved in the store, which
+# outlives a restart.
 _CASE_CACHE: OrderedDict = OrderedDict()
+# Reviews run from the case page (run_review, saved_review), kept until the app restarts.
+# saved_review and run_review used this name without defining it.
+_REVIEW_CACHE: OrderedDict = OrderedDict()
 
 
 def _list_alerts(arguments: dict[str, object]) -> dict[str, object]:
@@ -129,7 +133,11 @@ def run_review(row_id: int, store: Store):
         ValueError,
     ) as error:
         raise ToolExecutionError(str(error)) from error
-    _remember(_REVIEW_CACHE, row_id, result)
+    # Keep only a review with a mediator assessment. An incomplete one (a debate turn or
+    # the mediator failed twice, as in test run 4208632 v2) would otherwise be shown again
+    # as if it were finished.
+    if result.mediation is not None:
+        _remember(_REVIEW_CACHE, row_id, result)
     return result
 
 
@@ -187,10 +195,6 @@ def _cited_evidence(result) -> list[dict[str, object]]:
     return [asdict(item) for item in debate.context.evidence if item.id in ids]
 
 
-def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, object]:
-    row_id = _row_id(arguments)
-    from_cache = saved_review(row_id) is not None
-    result = run_review(row_id, store)
 def _review_document(row_id: int, result) -> dict[str, object]:
     """One review as a JSON-ready document: what the assistant reads and what the store keeps.
 
@@ -222,6 +226,11 @@ def _review_document(row_id: int, result) -> dict[str, object]:
             if result.mediation is not None
             else []
         ),
+        # Questions for the whole case and the mediator's short case summary.
+        "mediation_open_questions": (
+            list(result.mediation.open_questions) if result.mediation is not None else []
+        ),
+        "mediation_summary": result.mediation.summary if result.mediation is not None else None,
         "cited_evidence": _cited_evidence(result),
     }
 
@@ -256,8 +265,8 @@ def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, objec
             **review,
             "from_saved_review": False,
             "warning": (
-                f"The debate stopped at {review['failed_stage'] or 'an unknown stage'}, so this "
-                "review is incomplete and has no mediator assessment. Only the turns that passed "
+                f"The review stopped at {review['failed_stage'] or 'an unknown stage'}, so it "
+                "is incomplete and has no mediator assessment. Only the turns that passed "
                 "validation are shown. It was not saved; asking again runs a new review."
             ),
         }
@@ -428,7 +437,8 @@ def make_chat_tools(
             description=(
                 "Run the full review of one alert row_id: independent prosecution and defense "
                 "reports, a two-round debate and the mediator's assessment. The first review of "
-                "an alert can make up to 18 additional model calls and is saved when complete; "
+                "an alert can make up to 18 additional model calls (more if a rejected debate "
+                "turn or mediator answer is asked again) and is saved when complete; "
                 "later calls return the saved review (from_saved_review=true) at no cost. If "
                 "complete is false, tell the analyst the review is incomplete and why."
             ),

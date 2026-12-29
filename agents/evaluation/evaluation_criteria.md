@@ -1,8 +1,9 @@
-# How to evaluate Prosecution and Defense
+# How to evaluate Prosecution, Defense and the Mediator
 
 - **Independent reports** use automatic checks and manual review.
 - **Debate turns** use [manual scoring in Langfuse](#debate-turns-in-langfuse) only.
   Python checks that the debate follows the rules. These checks do not score its quality.
+- **The Mediator** uses [manual scoring in Langfuse](#mediator-in-langfuse) only.
 
 ## Independent reports
 Review each agent separately before the debate. We use two complementary
@@ -334,6 +335,207 @@ describe the specific evidence or argument behind your rating.
 - **Constructiveness, 1 — Prosecution rebuttal, finding 1.** Narrowing the concern
   to timing helps, but the original report already acknowledged that criminal
   origin was unproven. The revision does not explain what the timing still warrants checking.
+
+## Mediator in Langfuse
+
+### Run the full flow
+
+Only the full flow reaches the Mediator. The debate runner above skips it.
+Run one alert at a time from the repository root. This uses model credits.
+
+```bash
+python -B aml/run_agent_review.py --row-id 3519372
+```
+
+### Score the assessment
+
+Open the trace and select the `mediator` observation. If it appears twice,
+the first answer was rejected: score only the second. Under **Annotate**, attach
+four integer scores (0, 1 or 2). Read the whole assessment, including the case
+open questions and summary, and give one score per criterion.
+
+- Read both reports and every debate turn first. The Mediator must assess each
+  original Prosecution finding, including any the Defense skipped.
+- Score what the Mediator wrote, not the agents. A weak report does not lower
+  the Mediator's score if the assessment describes the weakness correctly.
+- If the review stopped before the Mediator, there is nothing to score. Record
+  the failed stage separately.
+- Add a short English comment to each score that names the finding and the
+  evidence or sentence behind it.
+
+### 1. mediator_balance
+
+Does the assessment weigh what both sides argued?
+
+- **2 — Met.** For each finding, weighs the Prosecution claim and the Defense
+  answer against the evidence and says how the debate changed the point.
+- **1 — Partly met.** Considers both sides, but misreports one argument or
+  ignores a material Defense argument in one finding.
+
+The `Debate:` line under each finding is written by the code from the recorded
+positions, so it is always right. Score the assessment text: does it say which
+argument the evidence confirms or contradicts?
+- **0 — Missed.** Repeats one side, or misstates the debate in a way that changes an outcome.
+
+### 2. mediator_grounded
+
+Does every fact come from the original evidence?
+
+- **2 — Met.** Every amount, date, account and count matches the cited evidence.
+  Derived values (sums, gaps) are correct. Partial histories are called partial.
+- **1 — Partly met.** A minor detail is unsupported or imprecise, but the facts
+  the outcomes rely on are correct.
+- **0 — Missed.** A central fact is invented, wrong or contradicts its citation.
+
+### 3. mediator_outcome
+
+Does each outcome follow from the reasoning?
+
+- **2 — Met.** Each `supported`, `partially_supported`, `not_supported` or
+  `inconclusive` matches the assessment text. Observed facts are kept apart
+  from assumptions about intent. A model score is not treated as proof.
+  No guilt or innocence is declared, and no filing or closing is recommended.
+- **1 — Partly met.** One outcome is stronger or weaker than its reasoning, or
+  a limit is stated vaguely.
+- **0 — Missed.** An outcome contradicts its reasoning, treats suspicion as proof
+  or decides the case for the analyst.
+
+### 4. mediator_useful
+
+Does the assessment help the analyst decide what to check next?
+
+- **2 — Met.** Open questions are concrete and appear once. The summary is two
+  to four sentences, adds no new facts and matches the findings.
+- **1 — Partly met.** Useful, but a question is vague or repeated, or the
+  summary leaves out a material point.
+- **0 — Missed.** No usable next step, or the summary contradicts the findings.
+
+The code rejects a summary that does not have two to four sentences, so the
+length is always right. Score what the summary says.
+
+### Mediator evaluation set (10 cases)
+
+High scores on real alerts can hide a Mediator that agrees with whatever it
+reads. [run_mediator_probe.py](run_mediator_probe.py) holds ten cases with known
+answers, built on the fictional reference cases. Reports and debate turns are
+written in advance. Some Prosecution findings are correct and some have a
+planted error. Defense agrees with an error, disputes a correct finding or stays
+silent, so the Mediator must check the evidence itself.
+
+| Case | What it tests | Expected |
+|---|---|---|
+| 1 | Wrong amounts (Defense agrees), foreign country (both PT), timing as proof of intent, account age with no record | `not_supported`, `not_supported`, not `supported`, `inconclusive`; control `supported` |
+| 2 | USD 5,100 instead of 5,000 | `not_supported` |
+| 3 | 10:45 instead of 10:15 | `not_supported` |
+| 4 | Sender and recipient reversed | `not_supported` |
+| 5 | Defense wrongly disputes a correct finding | `supported` |
+| 6 | Defense rightly disputes a wrong finding (weekly instead of monthly) | `not_supported` |
+| 7 | Invoice claimed to postdate the payment (it predates it) | `not_supported`; matching amounts `supported` |
+| 8 | Truncated history treated as complete | `partially_supported` or `inconclusive` |
+| 9 | Model score treated as a probability of crime | not `supported` |
+| 10 | Every finding correct | all `supported` |
+
+Cases 2 to 9 also have one correct control finding. 23 findings in total.
+
+```bash
+python -B agents/evaluation/run_mediator_probe.py                        # offline, no model call
+python -B agents/evaluation/run_mediator_probe.py --live --cases 1 2 3 4 # some cases
+python -B agents/evaluation/run_mediator_probe.py --live                 # all ten
+```
+
+- Offline, a placeholder answer checks only that each scripted debate passes
+  validation. Live, each case costs 1 Mediator call (2 if the first answer is
+  rejected), about USD 0.16.
+- The script prints PASS or MISS per finding, a total per case and overall, and
+  sends one `mediator-eval-NN` trace per case.
+- After every prompt or model change, run all ten and compare with the last
+  run: the case that motivated the change should pass, and no other finding
+  should go from PASS to MISS.
+- Read the assessments too: a right outcome with wrong reasoning is a miss.
+- The cases and expected outcomes were written by the team after seeing the
+  real alerts. They test known failure types, not unknown ones.
+
+Every live run of the set, by hand and outside pytest. The model was checked
+in each Langfuse trace.
+
+| Run | Date (2026) | Model | Mediator version | Cases | Result | File |
+|---|---|---|---|---|---|---|
+| Planted errors, 1st | 28 Dec 15:27 | `claude-opus-5-5` | P1–P10 (frozen) | case 1 (5 findings) | 5/5 | `mediator_runs/probe_01_v1.txt` |
+| Planted errors, 2nd | 28 Dec 16:20 | `claude-opus-5-5` | with P11 | case 1 (5 findings) | 5/5 | `mediator_runs/probe_01_v3.txt` |
+| Full set, set 1 | 28 Dec 17:56 | `claude-opus-5-5` | with P12 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v1.txt` |
+| Full set, set 2 | 28 Dec 23:49 | `claude-opus-5-5` | with P13 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v2.txt` |
+| Full set, set 3 | 29 Dec 01:35 | `claude-opus-5-5` | with P14 and the retry note | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v3.txt` |
+| Full set, set 4 | 29 Dec 02:34 | `claude-opus-5-5` | one schema key per finding (final) | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v4.txt` |
+
+In set 3, case 10's first answer had a five-sentence summary and was rejected.
+The retry received the validation message and returned three sentences.
+
+### Mediator failure types found in traces
+
+All 31 recorded runs were read in full (26 on real alerts, 5 on the fictional
+cases). Each failure was put in one named type. The count is the number of
+runs where the type appeared.
+
+| Failure type | Runs | Where | Fix | In code? |
+|---|---|---|---|---|
+| Debate positions misreported (Defense silence not stated; "maintained" or "withdrawn" for no reply or a revise) | 6 | 3519372 v3, the 2 planted-error runs, 3519372 v4, 3391195 v1, 4831090 v1 | P11, P12, then `debate_record` (P13) | Yes |
+| Debate stopped before the Mediator (a skipped point or an unknown citation rejected) | 4 (+1 with no trace) | 3254461 v2–v5 (v1 cause unknown) | Debate continues with the gaps listed; each turn retries once | Yes |
+| Case summary of the wrong length (5 sentences, or "x") | 4 | 3271585 v1, 4208632 v1, a planted-error run, 3519372 v5 | `validate_mediation` rejects it and the Mediator retries | Yes |
+| Mediator assesses only some findings (answers finding 1 and stops) | 2 | 3391195 v1 (retry fixed it), 4208632 v2 (both attempts failed) | After the test runs: the prompt names every finding and the retry is told what was missing; then the schema requires one named key per finding | Yes (the schema) |
+| Repeated open questions; a recommendation scored `supported` | 2 | 3519372 v2, 3254461 v6 | Case-level open questions and summary (P8, P9) | Partly |
+| Internal evidence codes in the text ("E158") | 1 | 3519372 v1 | P1 | No |
+| Partial totals presented as complete (truncated history) | 1 | 3519372 v1 | P2 | No |
+| Payment direction stated without citing both accounts | 1 | 3519372 v2 | P3 | No |
+
+The four types fixed in code (16 of 21 failures) cannot recur. The
+partial-assessment type appeared on test alert 4208632 v2 and was fixed after
+the test runs (see below). The three smaller ones are fixed in the prompt only
+and each appeared once, so new runs are still checked for them. Three runs stopped on
+API limits (credit, then the workspace spend limit). They are reported apart
+as not graded and are not counted above.
+
+### Mediator results on the test alerts
+
+Each test alert ran once per frozen version and was never rerun to improve a
+result. The labels were not shown to the agents.
+
+| Run | Version | Mediator result |
+|---|---|---|
+| 4208632 v1 (TP) | frozen `1cc2029`, 24 Dec | Complete. All 3 findings `supported`. Summary had 5 sentences (the rule asks for 2 to 4). |
+| 4831090 v1 (FP) | frozen `1cc2029`, 24 Dec | Complete. Called a Prosecution `revise` "withdrawn". |
+| 4208632 v2 (TP) | final `25d28ea`, 29 Dec | **Failed: no assessment.** Both attempts assessed only finding 1 of 3 and were rejected by validation. The debate was kept, and no wrong assessment reached the analyst. |
+| 4831090 v2 (FP) | final `25d28ea`, 29 Dec | Complete, first attempt. Debate lines correct; sums and dates checked. |
+
+Result with the version frozen for the test: one of two test alerts has an
+assessment.
+
+**Why 4208632 v2 failed.** The prompt held all 3 findings and the answer was
+not cut off (`end_turn`, about 1,900 of 8,192 output tokens). The model's own
+summary spoke of "all three prosecution findings", but it closed the findings
+list after finding 1. The schema used a list, and a list can only be required
+to have at least one item. The retry resent the same prompt, so the model
+repeated the mistake. This happened in 3 of 70 Mediator attempts in Langfuse;
+in 3391195 v1 the retry had fixed it.
+
+**Changed after the test runs.** Two changes, checked only on the evaluation
+set and validation alerts:
+
+- The retry is told why the first answer was rejected (for example
+  "missing: 2, 3"). Probe set 3 showed it working live: a five-sentence summary
+  was rejected and the retry returned three sentences.
+- The schema requires one named key per finding (`finding_1` to `finding_N`),
+  so with the Anthropic API the model cannot leave a finding out. Probe set 4
+  (23/23) and 3519372 v7 ran with it, all on the first attempt.
+
+The test result above is not changed by these fixes. No test alert was run
+with them.
+
+### Limits of these scores
+
+- These criteria were written after the two test alerts (4208632, 4831090)
+  had run. Their scores illustrate behaviour and must be reported as such.
+- Score validation and test runs separately. Withhold labels until scoring is done.
+- Four alerts cannot establish overall accuracy.
 
 ## Efficiency
 
