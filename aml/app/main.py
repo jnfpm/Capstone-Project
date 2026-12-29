@@ -25,18 +25,14 @@ tracing.enable()  # Sends traces only when Langfuse keys are configured.
 
 st.set_page_config(page_title="CLEAR AML", page_icon=str(ICON_PATH), layout="wide")
 
-# Once per browser tab, before any page runs, so every page shares it: a MongoDB client holds a
-# pool of connections. make_store() picks MongoDB Atlas when MONGODB_URI is set, local files
-# otherwise.
-if "store" not in st.session_state:
-    st.session_state.store = make_store()
-    # The tools ask auth.current_analyst() whenever a decision is saved, so they follow a switch.
-    st.session_state.tools = make_chat_tools(st.session_state.store, auth.current_analyst)
-
 analyst = auth.current_analyst()
 show_landing = analyst is None and not st.session_state.get("show_login", False)
-if not show_landing:
+if analyst is not None:
     apply_branding()
+    # Open the store only after login. Each session gets its own tools.
+    if "store" not in st.session_state:
+        st.session_state.store = make_store()
+        st.session_state.tools = make_chat_tools(st.session_state.store, auth.current_analyst)
 
 if show_landing:
     pages = [st.Page("pages/landing.py", title="CLEAR AML", default=True)]
@@ -71,20 +67,9 @@ else:
             st.Page(feedback, title="Feedback", icon=":material/mail:"),
         ],
     }
-navigation = st.navigation(pages, position="hidden" if show_landing else "top")
+navigation = st.navigation(pages, position="hidden" if analyst is None else "top")
 
 if analyst is not None:
-    _, account = st.columns([5, 1])
-    if account.button(
-        f"{analyst} · Switch",
-        icon=":material/account_circle:",
-        type="tertiary",
-        help="Choose another analyst. Your conversation with the assistant is cleared.",
-        key="switch_analyst",
-        width="stretch",
-    ):
-        st.session_state.pop("feedback_id", None)
-        auth.sign_out()
-        st.rerun()
+    auth.account_menu()
 
 navigation.run()

@@ -59,7 +59,7 @@ header[data-testid="stHeader"] {{
 .clear-brand {{
     position: fixed;
     top: 0.85rem;
-    right: 3.75rem;  /* Leave room for Streamlit's menu button. */
+    right: 9rem;  /* Leave room for the analyst menu. */
     z-index: 999991;  /* Sit above Streamlit's header bar. */
     display: flex;
     align-items: center;
@@ -76,6 +76,23 @@ header[data-testid="stHeader"] {{
     font-size: 1.05rem;
     letter-spacing: 0.35em;  /* Wide spacing, like the logo's wordmark. */
     color: {CHARCOAL};
+}}
+.st-key-account_menu {{
+    position: fixed;
+    top: .55rem;
+    right: 3.4rem;
+    z-index: 999992;
+    width: fit-content !important;
+}}
+.st-key-account_menu button {{
+    color: #432189;
+    background: #f1eafc;
+    border-radius: 2rem;
+    padding: .3rem .6rem;
+    font-weight: 600;
+}}
+@media (max-width: 900px) {{
+    .clear-brand {{ display: none; }}
 }}
 /* AI notice: a slim inline note wherever AI output or AI data use is explained. */
 .ai-notice {{

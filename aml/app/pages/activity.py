@@ -14,7 +14,6 @@ from alerts_data import RISK_LEVELS, load_alerts, load_statuses
 from components import STATUS_STYLES, summary_tiles
 from styles import VIOLET
 
-from agents import config
 from agents.store import STORE_ERRORS
 
 ALL_ANALYSTS = "All analysts"
@@ -27,6 +26,7 @@ st.caption("What analysts decided about alerts, and where the alert queue stands
 
 try:
     decisions = data.decisions_frame(store.decision_history())
+    labels = store.analyst_labels()
     statuses = load_statuses(store)
 except STORE_ERRORS as error:
     # Say so: an unreadable history must not look like "nobody decided anything".
@@ -49,7 +49,7 @@ with period_column:
 with analyst_column:
     analyst_choice = st.selectbox(
         "Analyst",
-        [ALL_ANALYSTS, *data.names_in(decisions, config.ANALYSTS)],
+        [ALL_ANALYSTS, *data.names_in(decisions, labels)],
         key="activity_analyst",
     )
 period = next(item for item in data.PERIODS if item.label == period_label)
@@ -93,7 +93,7 @@ else:
     if analyst is None:
         with by_analyst_column, st.container(border=True):
             st.markdown("**Decisions by analyst**")
-            names = data.names_in(chosen, config.ANALYSTS)
+            names = data.names_in(chosen, labels)
             by_analyst = data.decisions_by(chosen, "analyst", names)
             st.altair_chart(
                 charts.decisions_by(by_analyst, "analyst", names),

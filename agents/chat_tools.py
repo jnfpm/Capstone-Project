@@ -298,7 +298,7 @@ def _record_analyst_decision(
     if not analyst:
         raise ToolExecutionError(
             "No analyst is signed in, so the decision cannot be saved. Ask the analyst to "
-            "choose their name in the app first."
+            "sign in to the app first."
         )
     row_id = _row_id(arguments)
     decision = arguments.get("decision")
@@ -325,7 +325,7 @@ def _record_analyst_decision(
         saved = record_decision(row_id, str(decision), note, store, analyst=analyst)
     except STORE_ERRORS as error:
         raise ToolExecutionError(f"Could not save the decision: {error}") from error
-    except ValueError as error:  # e.g. a name no longer in config.ANALYSTS
+    except ValueError as error:
         raise ToolExecutionError(f"The decision was not saved: {error}") from error
     return {
         "status": "recorded",

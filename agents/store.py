@@ -98,6 +98,10 @@ class Store(Protocol):
         """Append, never edit: the newest decision is the current one."""
         ...
 
+    def analyst_labels(self) -> tuple[str, ...]:
+        """Stable identifiers for decisions and dashboard filters."""
+        ...
+
     def decision_history(self) -> list[AnalystDecision]:
         """Every decision ever saved, oldest first, including replaced ones: the dashboard
         counts the decisions made in a period, not only each alert's current one."""
@@ -148,7 +152,11 @@ class ParquetStore:
         files: Sequence[Path] = SAMPLE_FILES,
         fx_path: Path = FX_PATH,
         decisions_path: Path | None = None,
+        *,
+        analyst_labels: Sequence[str] = (),
     ) -> None:
+        # Offline callers supply their own labels. This store cannot authenticate users.
+        self._analyst_labels = tuple(analyst_labels)
         self.files = tuple(Path(path) for path in files)
         self.fx_path = Path(fx_path)
         self.decisions_path = Path(decisions_path or config.DECISIONS_DB_PATH)
@@ -264,6 +272,9 @@ class ParquetStore:
             ).fetchall()
         return {int(row_id): decision for row_id, decision in rows}
 
+    def analyst_labels(self) -> tuple[str, ...]:
+        return self._analyst_labels
+
     def decision_history(self) -> list[AnalystDecision]:
         with closing(self._connect()) as connection, connection:
             rows = connection.execute(
@@ -332,6 +343,7 @@ class MongoStore:
     def __init__(self, uri: str, database: str = DATABASE) -> None:
         # One client per store: it pools connections. 5 s to find the server, not the default 30.
         self.client: MongoClient[dict[str, Any]] = MongoClient(uri, serverSelectionTimeoutMS=5000)
+        self.users = self.client[database]["users"]
         self.transactions = self.client[database]["transactions"]
         self.decisions = self.client[database]["analyst_decisions"]
         self.reviews = self.client[database]["reviews"]
@@ -389,6 +401,11 @@ class MongoStore:
             int(document["_id"]): document["decision"]
             for document in self.decisions.aggregate(newest_first)
         }
+
+    def analyst_labels(self) -> tuple[str, ...]:
+        # Include inactive analysts so their past decisions remain visible.
+        labels = self.users.distinct("analyst_label")
+        return tuple(sorted(label for label in labels if isinstance(label, str) and label.strip()))
 
     def decision_history(self) -> list[AnalystDecision]:
         documents = self.decisions.find({}, {"_id": 0, "seq": 0}).sort("seq", 1)

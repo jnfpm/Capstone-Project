@@ -2,6 +2,7 @@
 
 import sqlite3
 from contextlib import closing
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -160,7 +161,7 @@ def test_the_history_lists_every_decision_oldest_first_including_replaced_ones(p
 
 
 def test_each_decision_keeps_the_analyst_who_made_it(parquet_store):
-    first, second = config.ANALYSTS[0], config.ANALYSTS[-1]
+    first, second = parquet_store.analyst_labels()
     record_decision(1, "needs_more_info", "", parquet_store, analyst=first)
     record_decision(1, "escalate", "", parquet_store, analyst=second)
 
@@ -250,3 +251,21 @@ def test_with_mongodb_uri_the_app_uses_mongodb(monkeypatch):
 
     assert isinstance(store, MongoStore)
     store.client.close()
+
+
+def test_mongo_decision_uses_directory_even_for_new_labels():
+    # Exercise the MongoDB lookup without writing to Atlas.
+    store = MongoStore("mongodb://localhost:1")
+    try:
+        store.users = Mock()
+        store.users.distinct.return_value = ["Renamed", "Former", None, ""]
+        store.add_decision = Mock()
+        assert store.analyst_labels() == ("Former", "Renamed")
+        store.users.distinct.assert_called_once_with("analyst_label")
+        saved = record_decision(1, "dismiss", "", store, analyst="Renamed")
+        assert saved.analyst == "Renamed"
+        with pytest.raises(ValueError, match="analyst"):
+            record_decision(1, "dismiss", "", store, analyst="Offline")
+        store.add_decision.assert_called_once_with(saved)
+    finally:
+        store.client.close()
