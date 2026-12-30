@@ -11,7 +11,6 @@ TRACE_CONTENT=false, and traces are kept for 30 days.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -51,10 +50,14 @@ def _apply_content_policy(attributes: dict[str, Any]) -> dict[str, Any]:
 def enable() -> bool:
     """Start sending traces if Langfuse keys are configured; return whether tracing is on."""
     global _client
-    if _client is None and os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"):
+    if _client is None and config.LANGFUSE_PUBLIC_KEY and config.LANGFUSE_SECRET_KEY:
         from langfuse import Langfuse
 
-        _client = Langfuse()  # Reads LANGFUSE_* settings from the environment.
+        _client = Langfuse(
+            public_key=config.LANGFUSE_PUBLIC_KEY,
+            secret_key=config.LANGFUSE_SECRET_KEY,
+            base_url=config.LANGFUSE_BASE_URL,
+        )
     return _client is not None
 
 

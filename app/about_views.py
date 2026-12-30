@@ -1,7 +1,6 @@
 """Interactive CLEAR guide, AML reference material and local email drafts."""
 
 import base64
-import os
 import re
 from html import escape
 from urllib.parse import quote
@@ -10,6 +9,7 @@ from uuid import uuid4
 import streamlit as st
 from styles import ASSETS
 
+from clear import config
 from clear.regulation_retriever import DOCUMENTS
 
 
@@ -34,7 +34,7 @@ def knowledge_hub() -> None:
 
 def render_page(template: str) -> None:
     """Both pages use the same support address for local email drafts."""
-    email = os.getenv("CLEAR_FEEDBACK_EMAIL", "").strip() or "clearsupportcenter@gmail.com"
+    email = config.CLEAR_FEEDBACK_EMAIL
     st.html(ASSETS / "about.css")
     st.html(
         template.replace("{{recipient}}", quote(email, safe="@.+-_")), unsafe_allow_javascript=True

@@ -1,17 +1,16 @@
 """Opt-in integration tests. Only run against a disposable clear_test database."""
 
-import os
-
 import pandas as pd
 import pytest
 from conftest import ALICE, ANALYST, BOB, NOON, ROWS, alert
 from test_store import review
 
+from clear import config
 from clear.decisions import UNKNOWN_ANALYST, latest_decision, record_decision
 from clear.store import MongoStore, to_mongo
 
 # Only opt in with a disposable test instance. The shared URI may also reach clear_test.
-URI = os.getenv("MONGODB_URI", "") if os.getenv("RUN_MONGO_TESTS") == "1" else ""
+URI = config.MONGO_TEST_URI
 DATABASE = "clear_test"
 COLLECTIONS = ("transactions", "analyst_decisions", "reviews", "counters")
 pytestmark = pytest.mark.skipif(not URI, reason="Requires RUN_MONGO_TESTS=1 and MONGODB_URI")

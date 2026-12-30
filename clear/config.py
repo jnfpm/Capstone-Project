@@ -1,4 +1,4 @@
-"""Central configuration for the agent.
+"""Central environment configuration for CLEAR.
 
 Set PROVIDER to ``google`` or ``anthropic`` in the project-root .env file.
 MODEL uses the provider-specific default below and can be overridden there.
@@ -43,16 +43,10 @@ CHAT_MODELS = {
 }
 CHAT_MODEL = os.getenv("CHAT_MODEL", CHAT_MODELS[PROVIDER]).strip()
 
-# Only the two investigators reuse their growing conversation. Set
-# PROMPT_CACHING=false in .env to compare runs without caching.
+# Allow Anthropic prompt caching in investigation and mediator tool loops.
 PROMPT_CACHING = os.getenv("PROMPT_CACHING", "true").strip().lower() in ("true", "1", "yes")
 
-# Long evidence IDs also consume response tokens. The first live review was cut
-# off at 1200; a later two-stage evaluation also hit 4096. Allow more room
-# without hard-coding the budget in the API call or requesting longer reports.
-# This is an upper limit, not a guarantee that every report will fit.
-# A token is a small piece of text. This limit includes the written report
-# and its evidence IDs. It allows a longer answer; it does not ask for one.
+# Maximum Anthropic response tokens per call, including evidence IDs.
 try:
     ANTHROPIC_MAX_TOKENS = int(os.getenv("ANTHROPIC_MAX_TOKENS", "8192"))
 except ValueError as error:
@@ -69,10 +63,25 @@ DECISIONS_DB_PATH = Path(
 
 # Set: transactions and analyst decisions live in MongoDB Atlas (see clear/store.py).
 # Empty: the local files under modelling/data and DECISIONS_DB_PATH. Never print its value.
-MONGODB_URI = os.getenv("MONGODB_URI", "").strip()
+_mongo_uri = os.getenv("MONGODB_URI", "")
+MONGODB_URI = _mongo_uri.strip()
 
-# Tracing policy (see docs/TRACING.md). Langfuse reads its own keys from .env:
-# LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_BASE_URL.
+# Keep the opt-in test URI separate because conftest clears MONGODB_URI for
+# tests that use the local store. Integration tests use the clear_test database.
+MONGO_TEST_URI = _mongo_uri if os.getenv("RUN_MONGO_TESTS") == "1" else ""
+
+CLEAR_FEEDBACK_EMAIL = (
+    os.getenv("CLEAR_FEEDBACK_EMAIL", "").strip() or "clearsupportcenter@gmail.com"
+)
+
+# Preserve the Langfuse SDK's legacy host fallback.
+LANGFUSE_PUBLIC_KEY = os.getenv("LANGFUSE_PUBLIC_KEY", "")
+LANGFUSE_SECRET_KEY = os.getenv("LANGFUSE_SECRET_KEY", "")
+LANGFUSE_BASE_URL = os.getenv("LANGFUSE_BASE_URL") or os.getenv(
+    "LANGFUSE_HOST", "https://cloud.langfuse.com"
+)
+
+# Tracing policy (see docs/TRACING.md).
 # Prompts and responses are recorded because the data is the synthetic IBM AML
 # dataset. Set TRACE_CONTENT=false to keep them out of traces (for real data).
 TRACE_CONTENT = os.getenv("TRACE_CONTENT", "true").strip().lower() not in ("false", "0", "no")

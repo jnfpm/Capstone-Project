@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import tempfile
 from collections import Counter
@@ -47,6 +46,7 @@ from clear import config, service, tracing
 from clear.tools import chat_tools
 from clear.agents.chat_agent import ChatAgentError, ChatTool, ToolExecutionError, run_chat_turn
 from clear.decisions import DECISION_VALUES, record_decision
+from clear.evaluation import project_commit
 from clear.store import ParquetStore, Store, make_store
 
 CASES_PATH = Path(__file__).parent / "chat_cases.json"
@@ -522,7 +522,7 @@ def main() -> int:
     now = datetime.now(timezone.utc)
     folder = RESULTS / f"chat-{now.strftime('%Y%m%d-%H%M%S')}"
     folder.mkdir(parents=True)
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    commit = project_commit(ROOT)
     # One store for the whole run, as the app keeps one per tab: a MongoDB client pools its
     # connections. Only its transactions are used.
     transactions = make_store()

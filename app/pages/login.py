@@ -1,7 +1,6 @@
 """Sign in to CLEAR using the analyst's MongoDB account."""
 
 import base64
-import os
 from html import escape
 from urllib.parse import quote
 
@@ -9,7 +8,9 @@ import auth
 import streamlit as st
 from styles import ASSETS, HEADER_ICON_PATH
 
-email = os.getenv("CLEAR_FEEDBACK_EMAIL", "").strip() or "clearsupportcenter@gmail.com"
+from clear import config
+
+email = config.CLEAR_FEEDBACK_EMAIL
 subject = quote("CLEAR password reset request")
 body = quote("Hello CLEAR team,\n\nPlease help me reset my password.\nUsername: ")
 support = f"mailto:{quote(email, safe='@.+-_')}?subject={subject}&body={body}"

@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import subprocess
 import sys
 import unittest
 from contextlib import contextmanager
@@ -19,6 +18,7 @@ if __package__ in (None, ""):
 from clear import config, service, tracing
 from clear.agents import defense, prosecution
 from clear.contracts import validate_report
+from clear.evaluation import project_commit
 from clear.tools.investigation_tools import Investigation
 from clear.reference_cases import CASE_NAMES, build_reference_context
 from clear.store import make_store
@@ -283,7 +283,7 @@ def main():
     now = datetime.now(timezone.utc)
     folder = RESULTS / now.strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    commit = project_commit(ROOT)
     run = {"dataset": dataset, "started": now.isoformat(), "commit": commit, "provider": config.PROVIDER,
            "prompt_caching": config.PROVIDER == "anthropic" and config.PROMPT_CACHING,
            "model": config.MODEL, "05": "passed offline", "reviews": []}
