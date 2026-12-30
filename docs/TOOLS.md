@@ -270,6 +270,35 @@ successful queries reuse the private cache and consume an attempt. A conflicting
 evidence ID stops the review. The chat review result includes `cited_evidence`
 so the analyst can check additional sources even when the result is cached.
 
+## Mediator tools
+
+The mediator receives its own list, in `clear/tools/mediator_tools.py`. Before it
+writes the assessment, it checks the finished debate. The model chooses which
+tools to call and in what order, or calls none. It starts from the numbered
+prosecution findings, the evidence each one cites, a one-line record of the
+debate on each, and the references of the transfers in the case. All three
+tools only read the case already assembled for the debate. They never read the
+store and cannot add evidence. Evidence IDs use the same short labels (`E1`,
+`E2`…) as the assessment prompt.
+
+| Tool | Parameters | Result and limits |
+|---|---|---|
+| compare_transactions | references: 2–6 different transfer references, such as `transaction in-1-16e990e6`, or the alert's own reference | The transfers in time order with timestamp, amount paid and currency, `amount_usd`, sender, receiver and the evidence ID of each fact. Also the time between consecutive transfers, a `link` when the receiver of one transfer sent the next, and whether the payment currencies match. Different or missing currencies are marked "not directly comparable". Transfers without a readable timestamp are listed apart. |
+| get_debate_point | finding: one prosecution finding number | The claim and the evidence it cites, then the position, claim and evidence of each later turn (or no reply). Also whether the point stayed open after the rebuttal, had no final defense response, or was an objection the prosecution did not answer. These flags come from the same code that runs the debate. |
+| get_evidence | ids: 1–10 evidence IDs | The full source, reference and text of each, plus the IDs that do not exist. |
+
+Invalid arguments, unknown references and an exhausted budget return errors
+that the mediator can act on. It has five tool rounds and up to six lookups. The
+checks run once per review: when the assessment is rejected and asked again,
+the second attempt reuses them. The lookups made, and the full result of each
+transfer comparison, go into the assessment prompt as "Your checks before this
+step". The prompt marks them as not being evidence, so the assessment still
+cites the original evidence and the same validation applies. If the checks
+fail, the assessment goes ahead without them and the prompt says they stopped
+early. Offline tests and the offline probe pass a fake model and skip the
+checks, as they do for prosecution and defense. Each lookup is a tool span
+under `mediator investigation` in the Langfuse trace.
+
 ## Failures and retries
 
 - **Coverage.** The store holds the model's account-based subsample. History is

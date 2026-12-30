@@ -117,8 +117,8 @@ class InvestigationTests(unittest.TestCase):
         case = replace(self.case, older_history=lambda: (self.extra,))
         initial = case.evidence[0]
 
-        def request(name):
-            block = ToolUseBlock(type="tool_use", id=name, name=name, input={})
+        def request(name, arguments=None):
+            block = ToolUseBlock(type="tool_use", id=name, name=name, input=arguments or {})
             return SimpleNamespace(content=[block], stop_reason="tool_use")
 
         done = SimpleNamespace(
@@ -131,10 +131,15 @@ class InvestigationTests(unittest.TestCase):
             done,
             request("get_model_explanation"),
             done,
+            # Before its assessment, the mediator rereads the debated finding.
+            request("get_debate_point", {"finding": 1}),
+            done,
         ]
         prompts = []
+        texts = []
 
         def write(system, prompt, **kwargs):
+            texts.append(prompt)
             # Use only the labels visible in this call, just like the model.
             packet = json.loads(prompt.rsplit("\n", 1)[1])
             labels = {fact: key for record in packet for key, fact in record["facts"].items()}
@@ -194,6 +199,10 @@ class InvestigationTests(unittest.TestCase):
             for call in client.return_value.messages.create.call_args_list:
                 self.assertEqual(call.kwargs["cache_control"]["ttl"], "5m")
         self.assertEqual(prompts, [True, True, False, False, True, True, True, True])
+        # Only the assessment prompt carries the mediator's own checks.
+        self.assertNotIn("Your checks before this step", texts[-2])
+        self.assertIn("Your checks before this step", texts[-1])
+        self.assertIn('get_debate_point({\\"finding\\": 1}) -> ok', texts[-1])
         self.assertEqual(result.debate.prosecution.findings[0].evidence_ids, [self.extra.id])
         self.assertEqual(result.debate.defense.findings[0].evidence_ids, [initial.id])
         self.assertEqual(result.debate.defense_reply.replies[0].evidence_ids, [self.extra.id])

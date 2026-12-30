@@ -5,7 +5,7 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 # Add the repository root when this file is run directly.
 if __package__ in (None, ""):
@@ -408,7 +408,7 @@ class MediatorTests(unittest.TestCase):
 
         run_debate.assert_called_once_with(context, text_generator=None)
         create_resolution.assert_called_once_with(
-            context, debate, text_generator=None, rejected=None
+            context, debate, text_generator=None, rejected=None, investigation=ANY
         )
         self.assertIs(result.debate, debate)
         self.assertIs(result.mediation, self.resolution)
