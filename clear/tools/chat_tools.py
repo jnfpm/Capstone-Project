@@ -560,7 +560,7 @@ def _article_text(texts: list[str], start: int, hits: list[int]) -> tuple[str, b
 
 
 def _whole_articles(passages) -> list[dict[str, object]]:
-    """Each hit's whole article, once (G3, G4 in the chat evaluation).
+    """Each hit's whole article, once.
 
     Hits in the same article become one entry that lists every matched paragraph, and an
     article whose text is identical in another document (the 2015/849 directive and its
