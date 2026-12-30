@@ -18,14 +18,6 @@ A transaction-scoring machine learning model filters daily alerts, and a collabo
 | [scripts](scripts/) | Transaction loading, user management, runtime data exports and individual reviews |
 | [docs](docs/ARCHITECTURE.md) | Architecture, tools, tracing and project documents |
 
-### Offline checks from the repository root
-
-Install the project first using the [quickstart](#quickstart).
-
-- List saved test alerts with `uv run python scripts/run_agent_review.py --list-alerts`.
-- Check the chat evaluation cases offline with `uv run python -m clear.evaluation.run_chat_evaluation`.
-- Run the local retrieval benchmark with `uv run python -m clear.evaluation.evaluate_regulation_retrieval`.
-
 Use the [project proposal](docs/proposals/CapstoneProjectProposal.pdf) and
 [handbook](docs/proposals/Capstone_Handbook.pdf) for the original project scope.
 
@@ -33,9 +25,9 @@ Use the [project proposal](docs/proposals/CapstoneProjectProposal.pdf) and
 
 1. `modelling/pipeline/03_MODELLING.py` processes IBM AML transaction data and scores daily alerts with a trained LightGBM model.
 2. `clear.service.review_alert(row_id, store=...)` retrieves the alert, computes feature contributions, reads the alert's transaction history from the store (see [Where the data lives](#where-the-data-lives)), and builds a sanitized `CaseContext`.
-3. `clear.orchestrator.review_case` runs the prosecution and defense reviewers on the evidence.
-4. `clear.contracts.validate_report` verifies that every finding cites exact, valid evidence IDs.
-5. Structured reports are delivered to the analyst interface.
+3. `clear.orchestrator.run_mediated_debate` runs the review. Prosecution and defense each investigate the case with their own tools and write an independent report. They then debate in up to two rounds. Finally the mediator checks the debate with its own tools and assesses every prosecution finding against the evidence.
+4. `clear.contracts` validates every report, debate turn and assessment against a schema, and checks that each one cites exact, valid evidence IDs. A rejected answer is asked again once.
+5. The analyst reads the review on the case page or asks the assistant about it, and records the decision. The agents never decide.
 
 ## Quickstart
 
@@ -45,7 +37,8 @@ uv sync --locked
 
 # 2. Configure environment
 # Copy .env.example to .env and insert your API key
-copy .env.example .env
+copy .env.example .env      # Windows
+# cp .env.example .env      # macOS and Linux
 
 # 3. Run tests
 uv run pytest
@@ -92,9 +85,56 @@ Use the initials menu to sign out and clear the session. Refreshing the page req
 a new login. This prototype allows unlimited attempts. Restrict access to trusted users
 and add rate limiting before public deployment.
 
+**AI disclosure.** The app tells analysts that they are using an AI system (EU AI Act,
+Article 50). The Assistant page explains which data goes to the AI provider and to Langfuse, and
+the chat stays disabled until the analyst agrees. The case page marks the review as
+AI-generated: it can be wrong, it is not proof of wrongdoing, and the decision is the analyst's.
+
 **Personal data.** CLEAR records the analyst's stable label on each
 decision they save, needed to know who decided what. It is kept with the decision, which is
 never edited or deleted, as an audit trail. The transactions are the synthetic IBM AML dataset.
+
+## Evaluation
+
+Install the project first using the [quickstart](#quickstart), and run every command from the
+repository root. Without `--live` a command makes no model calls and costs nothing. With
+`--live` it calls the model in `.env` and uses API credit.
+
+**Chat assistant** ([criteria](clear/evaluation/chat_evaluation_criteria.md)). 18 cases in
+[chat_cases.json](clear/evaluation/chat_cases.json). The script checks which tools the assistant
+called and with which arguments. The answers are scored by hand in Langfuse.
+
+```bash
+uv run python -m clear.evaluation.run_chat_evaluation                         # checks the cases file, free
+uv run python -m clear.evaluation.run_chat_evaluation --live                  # runs every case, paid
+uv run python -m clear.evaluation.run_chat_evaluation --live --group ordinary  # one group
+uv run python -m clear.evaluation.run_chat_evaluation --live --cases ordinary-01
+```
+
+The chat uses `CHAT_MODEL`. It reads transactions from the app's store but writes decisions only
+to a temporary file, and `review_alert` returns the demo review, so no real debate starts.
+Results go to `clear/evaluation/results/chat-<date>/` (`report.md` and `details.json`).
+
+**Mediator** ([criteria](clear/evaluation/evaluation_criteria.md)). 10 fictional cases with
+known answers, some with planted errors. The debate is scripted and only the mediator uses the
+model. The script prints PASS or MISS per finding.
+
+```bash
+uv run python -m clear.evaluation.run_mediator_probe          # checks the scripted debates, free
+uv run python -m clear.evaluation.run_mediator_probe --live   # the real mediator, paid
+```
+
+**One full review** of a saved test alert, with tracing:
+
+```bash
+uv run python scripts/run_agent_review.py --list-alerts
+uv run python scripts/run_agent_review.py --row-id 123456     # paid
+```
+
+**Regulation retrieval**, a local benchmark with no model calls:
+`uv run python -m clear.evaluation.evaluate_regulation_retrieval`.
+
+Re-run the chat and mediator sets after every prompt or model change.
 
 ## Dashboards
 
@@ -212,8 +252,12 @@ Streamlit Community Cloud runs the app from this GitHub repository, free.
    MONGODB_URI = "mongodb+srv://..."
    LANGFUSE_PUBLIC_KEY = "pk-lf-..."
    LANGFUSE_SECRET_KEY = "sk-lf-..."
-   TRACE_CONTENT = "false"
+   TRACE_CONTENT = "true"
    ```
+
+   The public deployment uses `TRACE_CONTENT = "true"`: prompts and answers are recorded in
+   Langfuse for 30 days, which is acceptable because the data is synthetic. Set it to `"false"`
+   for real customer data (see [docs/TRACING.md](docs/TRACING.md)).
 
    The prototype shares one credential for the app and account management. Anyone
    with that credential can modify accounts and data in `clear`. Keep it private.
@@ -240,3 +284,17 @@ with a local and a MongoDB implementation chosen by `make_store()`, `config.py` 
 module that reads the environment, one store per browser tab, and a MongoDB test that runs in
 its own database on explicit opt-in. The code in `clear/store.py` and
 `scripts/` was written for CLEAR.
+
+`.devcontainer/devcontainer.json` is the dev container template that GitHub Codespaces and
+Streamlit Community Cloud generate. No other code is taken from another project.
+
+Data and sources:
+
+- Transactions: the synthetic IBM *Transactions for Anti Money Laundering* dataset (HI-Small),
+  from Kaggle (`ealtman2019/ibm-transactions-for-anti-money-laundering-aml`), described in
+  Altman et al., *Realistic Synthetic Financial Transactions for Anti-Money Laundering Models*,
+  NeurIPS 2023. `modelling/pipeline/03_MODELLING.py` compares the model with the F1 scores
+  published there.
+- Legal texts in `clear/legislations/`: EU legislation from EUR-Lex and guidelines from the
+  European Banking Authority. Each source and its address are listed in
+  `clear/regulation_retriever.py`.

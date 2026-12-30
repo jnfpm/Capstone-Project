@@ -16,6 +16,9 @@ chat-turn                          trace: question, answer, outcome, tools used
 ├─ chat-model-call                 generation: model, messages, response, tokens, stop reason
 ├─ review_alert                    tool: arguments, result
 │  ├─ prosecution report
+│  │  ├─ chat-model-call           investigation: the model chooses a lookup
+│  │  ├─ get_transaction_history   tool: one span per lookup (up to 8)
+│  │  ├─ ...                       up to 6 model calls in the investigation
 │  │  ├─ prosecution draft         step: model call + parsing + evidence-ID checks
 │  │  │  └─ model-call             generation
 │  │  └─ prosecution revision
@@ -28,10 +31,20 @@ chat-turn                          trace: question, answer, outcome, tools used
 │  │  │  └─ model-call
 │  │  └─ defense_response          only for pending findings
 │  │     └─ model-call
-│  └─ mediator                     only after a successful debate
-│     └─ model-call
+│  └─ mediator                     only after a successful debate; metadata: attempt
+│     ├─ mediator investigation    its checks, made once (warning if they stopped early)
+│     │  ├─ chat-model-call        the model chooses a check
+│     │  ├─ compare_transactions   tool: one span per check (up to 6)
+│     │  └─ ...
+│     └─ model-call                the assessment
 └─ chat-model-call                 generation: final answer
 ```
+
+A review started from the case page has its own trace, `case-review`, with the same
+`prosecution report`, `defense report`, `debate` and `mediator` steps directly under it.
+`scripts/run_agent_review.py` creates an `agent-review` trace the same way. A second
+mediator attempt is a second `mediator` step with `attempt: 2`; it has no investigation of
+its own, because it reuses the checks of the first.
 
 Every observation records its timing. The `debate` observation also records
 `rounds_completed`, `stop_reason` and `failed_stage`.
@@ -54,6 +67,8 @@ the saved reports appear in the trace output without new investigation calls.
 | Tool calls | `execute_tool` in `clear/agents/chat_agent.py` |
 | Debate steps | `run_debate` in `clear/orchestrator.py` |
 | Debate model calls | `_generate_text` in `clear/llm.py` |
+| Investigation and mediator checks | `run_tool_loop` in `clear/agents/chat_agent.py`, called from `clear/tools/investigation_tools.py` and `clear/tools/mediator_tools.py` |
+| Case page review trace (`case-review`) | `app/pages/case.py` |
 
 ## How failures appear
 
@@ -82,8 +97,9 @@ request five-minute caching. Analyst chat, drafting, editing, replies and
 mediation do not request caching. The evaluation runner records estimated
 Opus 5.5 costs in each role's metadata when usage is complete.
 
-- **Prompts and responses are recorded.** The application uses the synthetic
-  IBM AML dataset, which contains no real people. For real customer data, set
+- **Prompts and responses are recorded**, locally and in the public deployment
+  (`TRACE_CONTENT=true`). The application uses the synthetic IBM AML dataset,
+  which contains no real people. For real customer data, set
   `TRACE_CONTENT=false`. Inputs and outputs are then replaced with
   `[hidden: TRACE_CONTENT=false]`. Timing, tokens, models, levels and errors
   are still recorded.
