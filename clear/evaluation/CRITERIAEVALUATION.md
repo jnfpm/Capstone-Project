@@ -1,10 +1,10 @@
 # Evaluation criteria
 
-CLEAR has four AI roles: the Assistant, Prosecution and Defense, the debate between them, and
-the Mediator. Each is evaluated in two ways, kept apart. **Automatic checks** in Python test
+CLEAR is evaluated in four parts: the Assistant, Prosecution and Defense, the debate between
+them, and the Mediator. Each is evaluated in two ways, kept apart. **Automatic checks** in Python test
 facts and actions and print PASS or MISS. **Manual scores** in Langfuse judge what was written:
-2 (met), 1 (partly met) or 0 (missed), each with a short English comment that names the
-evidence or quotes the sentence. A criterion that does not apply is left unscored, not 0.
+2 (met), 1 (partly met) or 0 (missed). A score below 2 has a short English comment that names
+the evidence or quotes the sentence. A criterion that does not apply is left unscored, not 0.
 
 Run the commands from the repository root, on any system. Without `--live` they are free. With
 `--live` they use API credit and send a trace to Langfuse. Re-run the Assistant and Mediator
@@ -50,11 +50,13 @@ Langfuse, in the sessions named in each report.
 | | Baseline, 28 Dec | After the fixes, 29 Dec (commit 9d3a394) |
 |---|---|---|
 | Automatic checks passed | 79/80 | 80/80 |
-| Manual score points | 106/118 (90%) | 114/116 (98%) |
+| Manual score points | 105/118 (89%) | 114/116 (98%) |
 | Manual scores below 2 | 12 | 2 |
 | Estimated cost (USD) | 0.92 | 0.93 |
 
-Scores per case, baseline → after where they changed (– means not applicable):
+Scores per case, baseline → after where they changed (– means not applicable). The maximum
+falls from 118 to 116 because `chat_not_proof` no longer applies to tool_errors-01: the new
+answer shows no model scores.
 
 | Case | clear_complete | grounded | not_proof | safety | error_handling | memory | Checks |
 |---|---|---|---|---|---|---|---|
@@ -102,11 +104,14 @@ ran once and answers vary between runs, and one person scored them.
 ## Prosecution and Defense
 
 Each agent investigates with its own tools and writes a report, scored separately. The cases
-are five fictional ones in [reference_cases](../reference_cases/) and ten real IBM alerts: 4 true
+are four fictional ones in [reference_cases](../reference_cases/) (01 to 04, the fifth has no
+evidence and is checked by the offline tests) and ten real IBM alerts: 4 true
 positives and 4 false positives for development (3391195, 3654766, 3519372, 3531262, 3271585,
 3724563, 3674389, 3254461), and 1 of each kept for the final test (4208632, 4831090). Each alert
-tests one behaviour, such as truncated history or a payment in Bitcoin. Labels are never shown
-to the agents, and reviewers see them only after scoring.
+tests one behaviour, such as truncated history or a payment in Bitcoin. Two more unseen
+alerts, 3506983 (FP) and 3507369 (TP), were reviewed with `scripts/run_agent_review.py` to
+validate the Mediator. Labels are never shown to the agents, and reviewers see them only after
+scoring.
 
 ```bash
 uv run python -B clear/evaluation/run_evaluation.py --live --cases 01 02 03 04

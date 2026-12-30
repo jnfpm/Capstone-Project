@@ -10,7 +10,7 @@ Inputs
 Outputs
     models/ contains txn_scorer.joblib, txn_scorer_no_generator.joblib,
     test_scores.parquet and metrics.json.
-    reports/ contains model_findings.md and figures/pr_curves_test.png.
+    reports/ contains MODELFINDINGS.md and figures/pr_curves_test.png.
 
 Run from the repository root
     uv run --locked --with matplotlib==3.11.2 python modelling/pipeline/03_MODELLING.py
@@ -1007,35 +1007,45 @@ def render_findings(metrics, main):
     setup = metrics["setup"]
     test = metrics["test"]
     daily = metrics["budgets"][main]
+    findings = metrics["findings"]
     selected = next(row for row in daily if row["budget"] == setup["budget"])
     primary = next(row for row in test if row["model"] == main)
+    reserve = {b["non_ach_share_of_budget"]: b for b in metrics["non_ach_budget"]}
+    groups = {g["features"]: g for g in metrics["group_split"]}
+    b16b = {b["features"]: b for b in metrics["before_after_b16b"]}
+    other = [
+        "training rows (fit) / laundering",
+        "chosen set-up (3 rolling folds)",
+        "lgbm_all at 0.5%/day: precision / recall",
+        "fixed validation threshold: alert rate on test",
+        "complete schemes caught, lgbm_all / lgbm_no_generator",
+        "recall explained / unexplained laundering (lgbm_all)",
+        "best F1 % (weighted): lgbm_all / lgbm_no_generator",
+        "non-ACH-only model: PR-AUC on non-ACH test rows (prevalence)",
+        "no-seed laundering rows left out (all splits)",
+    ]
     return "\n\n".join(
         [
             "# Transaction model evaluation",
-            f"**Training run** {setup['trained']} / **Test window** 8-10 September 2022 / "
-            f"**Primary model** {names[main]}",
-            "This report compares how well the models rank transactions and how many laundering "
-            "transactions an analyst team could identify at different daily review budgets. "
-            "The figures and tables use the synthetic IBM HI-Small dataset.",
-            "## Results at the selected budget",
-            f"At a **{selected['budget']:.2%} daily budget**, estimated precision was "
-            f"**{selected['precision']:.2%}** and recall was **{selected['recall']:.2%}**. "
-            f"The sample contained **{selected['alerts']:,} alerts** across the test window. "
-            f"After weighting, the estimated population volume was "
-            f"**{selected['alerts_per_day']:,.0f} alerts per day**.",
+            f"Training run {setup['trained']}. Test window 8–10 September 2022. Main model: "
+            f"{names[main].replace(' (main)', '')}. All figures use the synthetic IBM HI-Small dataset, and rates are "
+            "weighted estimates for the whole population.",
+            "## Main result",
+            f"At a **{selected['budget']:.2%} daily budget**, the main model has a precision of "
+            f"**{selected['precision']:.2%}** and a recall of **{selected['recall']:.2%}**: "
+            f"{selected['alerts']:,} alerts in the test sample, about "
+            f"{selected['alerts_per_day']:,.0f} per day in the population.",
             "## Model comparison",
-            f"The test sample contained {primary['rows']:,} transactions, including "
-            f"{primary['positives']:,} labelled as laundering. Weighted prevalence was "
-            f"**{primary['prevalence']:.4%}**, the reference for interpreting precision-recall "
-            "area (PR-AUC). Lift divides PR-AUC by prevalence. A dash indicates an unreported interval.",
+            f"The test sample has {primary['rows']:,} transactions, {primary['positives']:,} of "
+            f"them laundering (weighted prevalence {primary['prevalence']:.4%}, the PR-AUC of a "
+            "random ranking).",
             md_table(
-                ["Model", "PR-AUC", "95% CI", "Lift", "ROC-AUC"],
+                ["Model", "PR-AUC", "95% CI", "ROC-AUC"],
                 [
                     (
                         names.get(t["model"], t["model"]),
                         f"{t['pr_auc']:.4f}",
                         t["pr_auc_95ci"] or "-",
-                        f"{t['pr_auc_lift']:.4f}",
                         f"{t['roc_auc']:.4f}",
                     )
                     for t in test
@@ -1043,123 +1053,55 @@ def render_findings(metrics, main):
             ),
             "![Weighted test precision-recall curves for four models](figures/pr_curves_test.png)",
             "## Daily alert budgets",
-            "Each day, transfers are ranked by score until the selected share of weighted volume "
-            "is reached. Alerts and true positives are observed totals across the test sample. "
-            "Rates, lift and daily volume are weighted population estimates. Here lift compares "
-            "precision with prevalence.",
+            "Each day, transfers are ranked by score until the budget's share of volume is reached. "
+            "Alerts and true positives are counts in the test sample.",
             md_table(
-                [
-                    "Budget",
-                    "Alerts",
-                    "True positives",
-                    "Alert rate",
-                    "Precision",
-                    "Recall",
-                    "Lift",
-                    "Est. alerts/day",
-                ],
+                ["Budget", "Alerts", "True positives", "Precision", "Recall", "Alerts per day"],
                 [
                     (
                         f"{b['budget']:.2%}",
                         f"{b['alerts']:,}",
                         f"{b['true_positives']:,}",
-                        f"{b['alert_rate']:.4%}",
                         f"{b['precision']:.2%}",
                         f"{b['recall']:.2%}",
-                        f"{b['lift']:.4f}",
-                        f"{b['alerts_per_day']:,.4f}",
+                        f"{b['alerts_per_day']:,.0f}",
                     )
                     for b in daily
                 ],
             ),
-            "### Reserving capacity for non-ACH transfers",
-            "These scenarios reserve part of the same review budget for transfers outside the "
-            "Automated Clearing House (ACH) payment format.",
-            md_table(
-                ["Reserved share", "Precision", "Recall", "ACH recall", "Non-ACH recall"],
-                [
-                    (
-                        f"{b['non_ach_share_of_budget']:.0%}",
-                        f"{b['precision']:.2%}",
-                        f"{b['recall']:.2%}",
-                        f"{b['recall_ACH']:.2%}",
-                        f"{b['recall_non_ACH']:.2%}",
-                    )
-                    for b in metrics["non_ach_budget"]
-                ],
-            ),
-            "## Robustness across groups",
-            "The time split evaluates later dates. The group split keeps connected schemes together "
-            "to test generalisation across groups. The confidence interval refers to the group split.",
-            md_table(
-                [
-                    "Feature set",
-                    "Rows",
-                    "Positives",
-                    "Prevalence",
-                    "Group PR-AUC",
-                    "95% CI",
-                    "Time PR-AUC",
-                ],
-                [
-                    (
-                        names.get(g["features"], g["features"]),
-                        f"{g['test rows']:,}",
-                        f"{g['laundering']:,}",
-                        f"{g['prevalence']:.4%}",
-                        f"{g['pr_auc']:.4f}",
-                        g["pr_auc_95ci"],
-                        f"{g['time-split pr_auc']:.4f}",
-                    )
-                    for g in metrics["group_split"]
-                ],
-            ),
-            "## Feature analysis",
-            "### Graph and behaviour features",
-            "The main feature set excludes the nine additional graph and behaviour features "
-            "described in section B16b of the [EDA](../pipeline/01_EDA.ipynb). "
-            "The table compares each LightGBM variant before and after adding those features.",
-            md_table(
-                [
-                    "Feature set",
-                    "PR-AUC without B16b",
-                    "PR-AUC with B16b",
-                    "Best F1 without",
-                    "Best F1 with",
-                ],
-                [
-                    (
-                        names.get(b["features"], b["features"]),
-                        f"{b['PR-AUC without B16b']:.4f}",
-                        f"{b['PR-AUC with B16b']:.4f}",
-                        f"{b['best F1 without']:.2%}",
-                        f"{b['best F1 with']:.2%}",
-                    )
-                    for b in metrics["before_after_b16b"]
-                ],
-            ),
-            "### Binary indicators in training",
-            "For training rows with complete history, each bar compares the weighted laundering "
-            "rate when the indicator is present with the rate when it is absent. A ratio above "
-            "one indicates a higher observed rate. The horizontal axis uses a logarithmic scale.",
+            "## Other checks",
+            f"**Non-ACH transfers.** The main budget catches {reserve[0]['recall_non_ACH']:.2%} of "
+            f"laundering outside ACH. Reserving 20% of the budget for them raises this to "
+            f"{reserve[0.2]['recall_non_ACH']:.2%} and lowers overall recall from "
+            f"{reserve[0]['recall']:.2%} to {reserve[0.2]['recall']:.2%}.",
+            f"**Robustness.** A split that keeps connected schemes together "
+            f"({groups['all']['test rows']:,} test rows, {groups['all']['laundering']:,} laundering) gives a PR-AUC of "
+            f"{groups['all']['pr_auc']:.4f} ({groups['all']['pr_auc_95ci']}), against "
+            f"{groups['all']['time-split pr_auc']:.4f} on the time split. Without generator features "
+            f"it is {groups['no_generator']['pr_auc']:.4f} against "
+            f"{groups['no_generator']['time-split pr_auc']:.4f}.",
+            f"**Graph features.** The nine graph and behaviour features of section B16b of the "
+            f"[EDA](../pipeline/01_EDA.ipynb) lower the PR-AUC ({b16b['all']['PR-AUC without B16b']:.4f} "
+            f"to {b16b['all']['PR-AUC with B16b']:.4f}), so the main model leaves them out.",
+            "**Indicators.** For training rows with complete history, each bar compares the "
+            "laundering rate with and without a binary indicator (logarithmic scale).",
             "![Weighted laundering rate ratios for training indicators](figures/flag_lift_train.png)",
-            "## Interpretation and limitations",
-            "- Payment format and currency conversion can reflect how the simulator creates schemes. "
-            "The variants without generator features help assess reliance on those signals.\n"
-            "- Sampling weights estimate population rates. The sample covers a short time window "
-            "and cannot establish performance under long-term changes in transaction patterns.\n"
-            "- Self-transfers are excluded from scoring. A scheme counts as detected when at least "
-            "one of its transfers triggers an alert, even if other transfers are missed.",
             "## Run details",
-            "The table preserves the original identifiers and reported values for comparison with "
-            "[metrics.json](../models/metrics.json). The [modelling script](../pipeline/03_MODELLING.py) "
-            "generates this report from the same metrics.",
-            md_table(["Finding", "Recorded value"], metrics["findings"].items()),
+            md_table(
+                ["Finding", "Value"],
+                [(key, str(findings[key]).replace("; ", ", on a ")) for key in other if key in findings],
+            ),
+            "## Limitations",
+            "Payment format and currency conversion can reflect how the simulator builds schemes, "
+            "which the models without generator features help measure. The test covers three days, "
+            "so it cannot show how the model behaves when patterns change. Self-transfers are not "
+            "scored, and a scheme counts as caught when at least one of its transfers is flagged.",
+            "The [modelling script](../pipeline/03_MODELLING.py) writes this report from "
+            "[metrics.json](../models/metrics.json).",
         ]
     )
 
-
 report_md = render_findings(metrics, MAIN)
-(REPORTS / "model_findings.md").write_text(report_md + "\n", encoding="utf-8")
-print("report table ->", REPORTS / "model_findings.md")
+(REPORTS / "MODELFINDINGS.md").write_text(report_md + "\n", encoding="utf-8")
+print("report table ->", REPORTS / "MODELFINDINGS.md")
 print(f"saved -> {MODELS}   [{time.time() - T0:.0f}s total]")

@@ -86,7 +86,7 @@ are a maximum per call, and an answer cut at that limit is rejected.
 **Investigation.** Prosecution and Defense each start from the alert and choose which
 [investigation tools](docs/TOOLS.md#investigation-tools) to call, up to 6 model calls each. Each
 has its own conversation and can cite only facts it received. Neither sees the other's report.
-Each then writes a draft and edits it once against the same evidence; both are validated. After
+Each then writes a draft and edits it once against the same evidence, and both are validated. After
 both reports, all the evidence they found is combined by ID, and the debate and the Mediator
 use that combined case.
 
@@ -102,9 +102,10 @@ the points still open:
 
 Every reply names its finding, a position, a short claim and its evidence, and a turn can answer
 each finding once. Silence is never agreement. A skipped point does not stop the debate (the
-Mediator is told which points had no reply), but an unknown finding or evidence ID does. The
-debate ends as `no_pending_objections` (nothing left to answer), `max_rounds_reached` (Defense
-gave its final answer) or `error` (the valid turns are kept and the Mediator does not run).
+Mediator is told which points had no reply), but an unknown finding or evidence ID that is
+still wrong on the second attempt does. The debate ends as `no_pending_objections` (nothing
+left to answer), `max_rounds_reached` (Defense gave its final answer) or `error` (the valid turns
+are kept and the Mediator does not run).
 
 **Mediator.** It first checks the debate with its own [tools](docs/TOOLS.md#mediator-tools),
 up to 6 lookups chosen by the model, then assesses every original Prosecution finding, including
@@ -143,7 +144,7 @@ after changing it.
 a small AML topic map, using the alert's fields as search terms. Texts dated after the case, such
 as the AMLR (Regulation 2024/1624, applying from 10 July 2027), are left out and listed in the
 coverage note. Each passage carries its title, article, version and official address. The search
-does not decide whether a law applies; directives still need national transposition. To download
+does not decide whether a law applies, and directives still need national transposition. To download
 the texts again:
 
 ```bash
@@ -190,7 +191,9 @@ uv run python -m clear.evaluation.evaluate_regulation_retrieval  # regulation se
 ```
 
 The criteria and results of every agent are in
-[CRITERIAEVALUATION.md](clear/evaluation/CRITERIAEVALUATION.md). The regulation benchmark reports
+[CRITERIAEVALUATION.md](clear/evaluation/CRITERIAEVALUATION.md). The scoring model's results (PR-AUC,
+precision and recall for each daily alert budget) are in
+[MODELFINDINGS.md](modelling/reports/MODELFINDINGS.md). The regulation benchmark reports
 Hit@5 and MRR@5 for six queries. It checks for regressions and is not a validated legal
 benchmark.
 
@@ -211,8 +214,8 @@ transactions are synthetic.
 
 The storage layer follows the course's reference project
 [mb-cardoso/expense-agent](https://github.com/mb-cardoso/expense-agent): a `Store` protocol with
-local and MongoDB implementations, and `config.py` as the only module that reads the
-environment. No other code is taken from another project.
+local and MongoDB implementations, and the settings read from `.env` in `config.py`. No other
+code is taken from another project.
 
 The data is the synthetic IBM *Transactions for Anti Money Laundering* dataset (HI-Small, Kaggle),
 from Altman et al., *Realistic Synthetic Financial Transactions for Anti-Money Laundering

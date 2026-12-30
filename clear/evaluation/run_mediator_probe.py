@@ -491,7 +491,7 @@ def run_case(number, case, live):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--live", action="store_true",
-                        help="Use the real Mediator (1 or 2 model calls per case).")
+                        help="Use the real Mediator (up to 8 model calls per case).")
     parser.add_argument("--cases", type=int, nargs="+", metavar="N",
                         help=f"Case numbers to run, 1 to {len(CASES)} (default: all).")
     args = parser.parse_args()
