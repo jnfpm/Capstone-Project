@@ -1,12 +1,15 @@
-"""Read-only investigation tools. Each reviewer gets a fresh evidence record."""
+"""The tools prosecution and defense use to look for evidence. They can only read.
+
+Each side has its own Investigation, so neither knows what the other has looked at.
+"""
 
 import json
 from dataclasses import replace
 from datetime import datetime
 
 from clear import config
-from clear.case_context import CaseContext, compact_records
 from clear.agents.chat_agent import ChatTool, ToolExecutionError, run_tool_loop
+from clear.case_context import CaseContext, compact_records
 from clear.contracts import AgentName, Evidence
 from clear.prompts import investigation_prompt
 from clear.regulation_retriever import retrieve_regulations
@@ -14,7 +17,10 @@ from clear.store import STORE_ERRORS
 
 
 def merge_evidence(*groups):
-    """The same fact may be found twice. Never let an ID change its meaning."""
+    """Join groups of evidence without repeating facts.
+
+    Finding the same fact twice is fine. The same ID with different content is an error.
+    """
     facts = {}
     for group in groups:
         for item in group:
@@ -24,22 +30,25 @@ def merge_evidence(*groups):
 
 
 class Investigation:
-    """Keep the original case separate from the facts this reviewer has seen."""
+    """One side's investigation: the full case, and the part of it this side has seen."""
 
     def __init__(self, context: CaseContext):
         self.context = context
+        # Each side starts with only the alert itself. The rest it has to look up.
         self.seen = tuple(
             e
             for e in context.evidence
             if (e.source == "case_record" and e.reference == f"alert {context.alert_id}")
             or (e.source == "model_output" and e.description == "Model output alert: True")
         )
-        self.calls = []
-        self.remaining = 8  # Maximum lookup attempts per reviewer.
-        self.cache = {}  # Reuse results only within this investigation.
+        self.calls: list[dict] = []
+        # Each side can make up to 8 lookups.
+        self.remaining = 8
+        # Asking for the same thing twice gives the saved answer.
+        self.cache: dict[tuple[str, str], tuple[tuple[Evidence, ...], str]] = {}
 
     def _search(self, query):
-        # The date comes from the original alert, never from the model.
+        # We take the date from the alert, so the model can't choose laws from another time.
         timestamp = next(
             (
                 e.description.removeprefix("Timestamp: ")
@@ -82,12 +91,12 @@ class Investigation:
         )
 
     def _records(self, items):
-        # New facts are appended to seen, so an earlier label never changes.
+        # New facts always go at the end, so E1 stays E1 for the whole investigation.
         labels = {item.id: f"E{i}" for i, item in enumerate(self.seen, 1)}
         return compact_records(items, labels)
 
     def _read(self, name, args):
-        # One round can contain several requests, so also bound individual lookups.
+        # The model can ask for several things in one round, so we count every lookup.
         if self.remaining == 0:
             raise ToolExecutionError("Investigation lookup limit reached.")
         self.remaining -= 1
@@ -137,7 +146,8 @@ class Investigation:
         return tools
 
     def gather(self, role: AgentName):
-        # Discard the model's closing text. Only source records can enter the report.
+        # We ignore whatever the model says at the end. Only the records it looked at
+        # go into the report.
         request = json.dumps(
             {"alert_id": self.context.alert_id, "records": self._records(self.seen)}
         )
@@ -149,6 +159,6 @@ class Investigation:
 
 
 def combined_context(context, *reviews):
-    """Share discoveries only after both independent reports are complete."""
+    """Add what both sides found to the case, once both reports are finished."""
     facts = merge_evidence(context.evidence, *(review.seen for review in reviews))
     return context if facts == context.evidence else replace(context, evidence=facts)

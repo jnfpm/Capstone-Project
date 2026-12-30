@@ -1,4 +1,8 @@
-"""Run independent reviews, optionally followed by a two-round debate."""
+"""Run the debate: who speaks, in what order, and what happens when a turn fails.
+
+The order is fixed here, in code. The agents write the arguments, but they don't decide who
+speaks next or when the debate ends.
+"""
 
 from dataclasses import asdict, dataclass, replace
 
@@ -7,6 +11,10 @@ from google.genai.errors import APIError as GoogleAPIError
 from httpx import TransportError
 
 from clear import tracing
+from clear.agents.defense import create_reply as create_defense_reply
+from clear.agents.defense import create_report as create_defense_report
+from clear.agents.mediator import create_resolution as create_mediator_resolution
+from clear.agents.prosecution import create_report as create_prosecution_report
 from clear.case_context import CaseContext
 from clear.contracts import (
     AgentReport,
@@ -20,16 +28,11 @@ from clear.contracts import (
     validate_reply,
     validate_report,
 )
-from clear.agents.defense import create_report as create_defense_report
-from clear.agents.defense import create_reply as create_defense_reply
-from clear.tools.investigation_tools import Investigation, combined_context
 from clear.llm import TextGenerator, generate_followup
-from clear.agents.mediator import create_resolution as create_mediator_resolution
-from clear.agents.prosecution import create_report as create_prosecution_report
+from clear.tools.investigation_tools import Investigation, combined_context
 
-
-# A model turn can fail at the provider, on the network, or when its answer is
-# rejected by validation (ValueError). The debate and the mediator catch these.
+# Everything that can go wrong in a turn: the AI provider fails, the network fails, or the answer
+# breaks our rules (ValueError). We expect these, so they don't crash the review.
 TURN_ERRORS = (
     AnthropicAPIError,
     GoogleAPIError,
@@ -43,7 +46,7 @@ TURN_ERRORS = (
 
 @dataclass(frozen=True)
 class DebateResult:
-    """The two sides' reports for one case."""
+    """The whole debate for one case: both reports, every turn that worked and how it ended."""
 
     prosecution: AgentReport
     defense: AgentReport
@@ -59,50 +62,49 @@ class DebateResult:
 def review_case(
     context: CaseContext, *, text_generator: TextGenerator | None = None
 ) -> DebateResult:
-    """Create both reports from the same evidence and validate their citations."""
-    # Each role starts from the same alert. Neither sees the other tool results.
+    """Get the two independent reports and check the evidence they cite."""
+    # Both sides start from the same case, but each one investigates alone and doesn't see what
+    # the other finds.
     first = Investigation(context)
     second = Investigation(context)
-    # Each create_report call does two steps inside llm.py: draft, then edit.
-    # Run prosecution first, then defense. Pass the same case to both.
+    # Prosecution goes first. Each report is written as a draft and then edited (see llm.py).
     with tracing.observation("prosecution report"):
         prosecution = create_prosecution_report(
             context, text_generator=text_generator, investigation=first
         )
-    # Do not pass prosecution here: defense must make its own assessment.
+    # Defense doesn't get the prosecution's report: we want its own opinion, not a reaction.
     with tracing.observation("defense report"):
         defense = create_defense_report(
             context, text_generator=text_generator, investigation=second
         )
 
-    # Check both reports again at the point where they are combined.
+    # From here on both sides share everything they found.
     shared = combined_context(context, first, second)
     evidence = shared.evidence
-    # An ID found only by the other side cannot justify an independent claim.
+    # A report can only cite evidence its own side saw. In offline tests nobody investigates, so
+    # we check against all the evidence instead.
     validate_report(prosecution, first.seen if text_generator is None else evidence)
     validate_report(defense, second.seen if text_generator is None else evidence)
-    # Keep this existing entry point independent. The optional debate has its
-    # own function below, so old scripts do not silently spend another API call.
+    # We stop at the two reports. The debate has its own function, so nobody pays for one by
+    # accident.
     return DebateResult(prosecution, defense, shared)
 
 
-# A rejected or failed turn is asked once more with the same prompt. In
-# validation run 3254461 v5 the defense reply cited E1718 in a packet of
-# E1 to E251. That one wrong key out of 65 rejected the turn, and the debate
-# stopped before the mediator. Mistakes like this vary from call to call.
+# Every turn gets a second chance. In one of our test runs (3254461 v5) the defense made 65
+# citations and only one didn't exist, but that was enough to stop the whole debate. Mistakes like
+# that change from one call to the next, so it's worth asking again.
 TURN_ATTEMPTS = 2
 
 
 def _attempt(stage, step):
-    """Run one model turn up to TURN_ATTEMPTS times and return its value.
+    """Run one turn, and try again if it fails.
 
-    step() makes the call, validates the answer and returns
-    (value, traced output or None, metadata).
-    Each attempt is its own traced step, so a trace shows the retry and the
-    exact error of the rejected answer. The last error is raised unchanged.
+    step() is the turn itself: it asks the model, checks the answer and returns three things:
+    the result, what to show in the trace (or None) and extra details for the trace.
     """
     for attempt in range(1, TURN_ATTEMPTS + 1):
         try:
+            # Each attempt has its own step in the trace, so we can see what failed and why.
             with tracing.observation(stage, metadata={"attempt": attempt}) as span:
                 value, output, metadata = step()
                 if output is not None:
@@ -110,6 +112,7 @@ def _attempt(stage, step):
                 span.update(metadata={"attempt": attempt, **metadata})
                 return value
         except TURN_ERRORS:
+            # Out of attempts: pass the error on, and whoever called us decides what to do.
             if attempt == TURN_ATTEMPTS:
                 raise
 
@@ -117,14 +120,19 @@ def _attempt(stage, step):
 def run_debate(
     context: CaseContext, *, text_generator: TextGenerator | None = None
 ) -> DebateResult:
-    """Start only after both independent reports have passed validation."""
+    """Run the two rounds of debate, after the two reports are written and checked.
+
+    If a turn fails twice, the debate stops there, but every turn that worked is kept.
+    """
     result = review_case(context, text_generator=text_generator)
     context = result.context or context
     evidence = context.evidence
     with tracing.observation("debate") as trace:
-        # Save a turn only after validation. On failure the last valid result survives.
+        # We save each turn only after checking it. If a later one fails, we keep what we have,
+        # and stage tells us where it stopped.
         stage = "defense_reply"
         try:
+            # Round 1: Defense replies to the prosecution's points.
             def reply():
                 first = create_defense_reply(
                     context, result.prosecution, result.defense, text_generator=text_generator
@@ -135,13 +143,15 @@ def run_debate(
             first = _attempt(stage, reply)
             result = replace(result, defense_reply=first, rounds_completed=1)
 
-            # Prosecution always gets a turn, even when Defense agrees throughout.
+            # Round 2: Prosecution answers back. It always gets this turn, even if Defense agreed
+            # with everything.
             stage = "prosecution_rebuttal"
 
             def rebut():
                 rebuttal = generate_followup(
                     evidence, result.prosecution, first, text_generator=text_generator
                 )
+                # Which points are still open? The code decides this, not the model.
                 pending = pending_findings(first, rebuttal, evidence)
                 return (rebuttal, pending), rebuttal, {
                     "pending": sorted(pending),
@@ -151,6 +161,7 @@ def run_debate(
             rebuttal, pending = _attempt(stage, rebut)
             result = replace(result, prosecution_rebuttal=rebuttal)
 
+            # Defense only speaks again if something is still open, and only about those points.
             if pending:
                 stage = "defense_response"
 
@@ -168,10 +179,12 @@ def run_debate(
                 result = replace(result, stop_reason="no_pending_objections")
             result = replace(result, rounds_completed=2)
         except TURN_ERRORS as error:
-            # Never include provider messages or a rejected answer in the analyst's result.
+            # The analyst sees where the debate stopped, but never the provider's message or the
+            # answer we rejected.
             trace.update(level="ERROR", status_message=f"{stage}: {type(error).__name__}")
             result = replace(result, stop_reason="error", failed_stage=stage)
 
+        # Leave a summary of how it ended in the trace.
         trace.update(metadata={
             "rounds_completed": result.rounds_completed,
             "stop_reason": result.stop_reason,
@@ -182,7 +195,7 @@ def run_debate(
 
 @dataclass(frozen=True)
 class MediatedDebateResult:
-    """An incomplete debate has no automatic assessment."""
+    """The debate and the mediator's assessment, which is None if either of them failed."""
 
     debate: DebateResult
     mediation: MediatorResolution | None
@@ -191,18 +204,19 @@ class MediatedDebateResult:
 def run_mediated_debate(
     context: CaseContext, *, text_generator: TextGenerator | None = None
 ) -> MediatedDebateResult:
-    """Pass the full, validated exchange to the existing mediator.
+    """Run the debate and then ask the mediator to assess it.
 
-    A failed or rejected assessment is tried once more. If that also fails, keep
-    the valid debate, mark failed_stage="mediator" and return no assessment.
+    If the mediator fails twice, the analyst still gets the debate, without an assessment and
+    with failed_stage="mediator".
     """
     debate = run_debate(context, text_generator=text_generator)
+    # The mediator can't assess a debate that didn't finish.
     if debate.stop_reason == "error":
         return MediatedDebateResult(debate, None)
     context = debate.context or context
 
-    # The retry is told why the previous answer was rejected. Sent unchanged, the
-    # same prompt gave the same mistake twice in test run 4208632 v2.
+    # On the second attempt, we tell the mediator why its first answer was rejected. When we just
+    # asked again, it made the same mistake twice (test run 4208632 v2).
     rejected: list[str] = []
 
     def mediate():
@@ -216,14 +230,16 @@ def run_mediated_debate(
                 context.evidence,
             )
         except ValueError as error:
+            # Remember what was wrong, so the next attempt can fix it.
             rejected.append(str(error))
             raise
-        # Its model-call step already records the answer, as before.
+        # The answer is already in the trace, recorded by the model call, so we don't add it again.
         return mediation, None, {"retry_note": note} if note else {}
 
     try:
-        # Same rule as the debate turns: one more attempt, and never pass provider
-        # messages or a rejected answer to the analyst. The trace records the error.
+        # The mediator gets two attempts, like everyone else.
         return MediatedDebateResult(debate, _attempt("mediator", mediate))
     except TURN_ERRORS:
+        # The debate is still useful without the assessment, so we return it. The error itself
+        # stays in the trace.
         return MediatedDebateResult(replace(debate, failed_stage="mediator"), None)
