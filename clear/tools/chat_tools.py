@@ -674,8 +674,8 @@ def make_chat_tools(
             description=(
                 "Run the full review of one alert row_id: independent prosecution and defense "
                 "reports, a two-round debate and the mediator's assessment. The first review of "
-                "an alert can make up to 18 additional model calls (more if a rejected debate "
-                "turn or mediator answer is asked again) and is saved when complete; "
+                "an alert can make up to 30 additional model calls (including a retry of a "
+                "rejected debate turn or mediator answer) and is saved when complete; "
                 "later calls return the saved review (from_saved_review=true) at no cost. If "
                 "complete is false, tell the analyst the review is incomplete and why."
             ),
