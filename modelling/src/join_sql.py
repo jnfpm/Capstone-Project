@@ -1,30 +1,36 @@
-"""Build the full HI-Small transaction table before sampling.
+"""Combine the three IBM HI-Small files into one table for analysis and sampling.
+
+The transaction file records money moving between accounts. The accounts file
+identifies the banks and account holders. The patterns file groups some transfers
+into known laundering schemes. This script connects those records so that each
+row describes a transfer, both parties and any matching scheme.
+
+DuckDB removes exact duplicate transactions before looking up the two accounts.
+It then attaches scheme details and derives four indicators describing the
+relationship between the parties. The join must preserve one row per distinct
+transaction, including transfers that have no entry in the patterns file.
 
 Inputs
     HI-Small_Trans.csv, HI-Small_accounts.csv and HI-Small_Patterns.txt from the
     data directory resolved by eda_utils (local fallback: modelling/data/raw/).
-    Python parses scheme records and extracts attributes from distinct names.
-    DuckDB joins both account lookups and the scheme records to transactions.
 
 Outputs
-    modelling/data/processed/hi_small_joined.parquet and hi_small_joined.csv.
+    Both files go to modelling/data/processed/. The EDA and subsample_split.py
+    read hi_small_joined.parquet. verify_join.py checks hi_small_joined.csv
+    against the raw files and compares it with the Parquet export.
 
 Run from the repository root
     uv run --locked python modelling/src/join_sql.py
 """
 
-import sys
 import time
 from pathlib import Path
-
-ROOT = next(
-    p for p in Path(__file__).resolve().parents if (p / "src" / "eda_utils.py").is_file()
-)  # Locate modelling/ independently of the working directory.
-sys.path.insert(0, str(ROOT / "src"))
-
 import duckdb
-import pandas as pd
 import eda_utils
+import pandas as pd
+
+# Input and output paths
+ROOT = Path(__file__).resolve().parents[1]
 
 RAW = eda_utils.DATA_DIR  # Kaggle download (kagglehub) if available, else data/raw/
 OUT_DIR = ROOT / "data" / "processed"
@@ -35,12 +41,14 @@ CSV = OUT_DIR / "hi_small_joined.csv"
 TRANS_CSV = (RAW / "HI-Small_Trans.csv").as_posix()
 ACC_CSV = (RAW / "HI-Small_accounts.csv").as_posix()
 
+# Expected counts for the IBM HI-Small dataset
 EXPECTED_SOURCE_ROWS = 5_078_345
 EXPECTED_DUPLICATES = 9
 EXPECTED_POSITIVES = 5_177
 EXPECTED_PATTERN_ROWS = 3_209
 EXPECTED_ATTEMPTS = 370
 
+# Execution timer
 t0 = time.time()
 
 
@@ -63,9 +71,9 @@ con = duckdb.connect()
 # ==============================================================================
 # 1. Raw tables
 # ==============================================================================
-# The transactions CSV has TWO columns both called "Account". Names and types are
-# set explicitly so the receiver column is "Account.1" (same as pandas) and no
-# ID gets guessed as a number.
+# The transactions CSV has two columns both called "Account". Names and types are
+# set explicitly so the receiver column is "Account.1" (same as pandas) and account
+# numbers retain their leading zeros.
 step("reading transactions...")
 con.execute(f"""
     CREATE TABLE trans_raw AS
@@ -108,6 +116,8 @@ con.execute(f"""
     }})
 """)
 n_acc = con.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
+# Two records for one bank-account pair would create two matches for every
+# transfer involving that account. Check the key before joining either side.
 dup_key = con.execute("""
     SELECT COUNT(*) FROM (
         SELECT "Bank ID", "Account Number" FROM accounts
@@ -120,6 +130,8 @@ assert dup_key == 0, "duplicate account keys would multiply transaction rows"
 # ==============================================================================
 # 2. Lookups from Python
 # ==============================================================================
+# Many accounts share a bank or entity name. Derive each attribute once per
+# distinct name, then let DuckDB look up the result for every transfer.
 step("country / entity type on distinct names (eda_utils)...")
 banks = con.execute('SELECT DISTINCT "Bank Name" FROM accounts').df()
 banks["Country"] = eda_utils.extract_bank_country(banks["Bank Name"]).values
@@ -129,6 +141,9 @@ con.register("bank_country", banks)
 con.register("entity_type", ents)
 step(f"{len(banks):,} bank names, {len(ents):,} entity names mapped")
 
+# The patterns file describes transfers within each scheme. Match them back
+# to the transaction table by time, both bank-account pairs and the amount paid.
+# Attempt ID identifies a particular scheme. Pattern Type describes its shape.
 step("parsing patterns file (eda_utils)...")
 pat = first_df(eda_utils.load_patterns(), must_have="Attempt ID")
 pat = pat[
@@ -165,9 +180,10 @@ step(f"patterns: {len(pat):,} rows")
 # ==============================================================================
 # 3. The join
 # ==============================================================================
-# Accounts joined TWICE: once for the sender, once for the receiver.
-# Key is (Bank ID, Account Number) - account number alone is not unique
-# (518,573 distinct across 518,581 rows). LEFT joins so nothing is dropped.
+# Look up both endpoints by bank and account number because numbers can repeat
+# across banks. LEFT JOIN preserves transfers without a matching scheme.
+# A missing Attempt ID means the patterns file has no match for that transfer.
+# The original Is Laundering label still determines whether it is positive.
 step("joining...")
 con.execute("""
     CREATE TABLE joined AS
@@ -189,7 +205,12 @@ con.execute("""
         p."Attempt ID",
         p."Pattern Type",
 
-        CAST(t."Account" = t."Account.1" AS TINYINT)               AS self_transfer,
+        -- One entity can own several accounts. A transfer between two of
+        -- them has same_entity = 1 but self_transfer = 0.
+        CAST(
+            t."From Bank" = t."To Bank" AND t."Account" = t."Account.1"
+            AS TINYINT
+        ) AS self_transfer,
         CAST(sa."Entity ID" = ra."Entity ID" AS TINYINT)           AS same_entity,
         CAST(sa."Bank Name" <> ra."Bank Name" AS TINYINT)          AS cross_bank,
         CAST(bf."Country" <> bt."Country" AS TINYINT)              AS cross_border
@@ -217,19 +238,24 @@ step("join done")
 # ==============================================================================
 # 4. Checks
 # ==============================================================================
-q = lambda sql: con.execute(sql).fetchone()[0]
+def scalar(sql):
+    """Return the single value produced by an aggregate query."""
+    return con.execute(sql).fetchone()[0]
 
-rows = q("SELECT COUNT(*) FROM joined")
-positives = q('SELECT SUM("Is Laundering") FROM joined')
-pat_rows = q('SELECT COUNT("Attempt ID") FROM joined')
-attempts = q('SELECT COUNT(DISTINCT "Attempt ID") FROM joined')
-unm_from = q('SELECT COUNT(*) FROM joined WHERE "Bank Name_from" IS NULL')
-unm_to = q('SELECT COUNT(*) FROM joined WHERE "Bank Name_to" IS NULL')
-no_country = q('SELECT COUNT(*) FROM joined WHERE "Country_from" IS NULL OR "Country_to" IS NULL')
-pat_not_lau = q(
+
+# Compare totals with the HI-Small reference counts. The assertion below
+# stops the export if a lookup multiplied rows after deduplication.
+rows = scalar("SELECT COUNT(*) FROM joined")
+positives = scalar('SELECT SUM("Is Laundering") FROM joined')
+pat_rows = scalar('SELECT COUNT("Attempt ID") FROM joined')
+attempts = scalar('SELECT COUNT(DISTINCT "Attempt ID") FROM joined')
+unm_from = scalar('SELECT COUNT(*) FROM joined WHERE "Bank Name_from" IS NULL')
+unm_to = scalar('SELECT COUNT(*) FROM joined WHERE "Bank Name_to" IS NULL')
+no_country = scalar('SELECT COUNT(*) FROM joined WHERE "Country_from" IS NULL OR "Country_to" IS NULL')
+pat_not_lau = scalar(
     'SELECT COUNT(*) FROM joined WHERE "Attempt ID" IS NOT NULL AND "Is Laundering" = 0'
 )
-self_tr = q("SELECT SUM(self_transfer) FROM joined")
+self_tr = scalar("SELECT SUM(self_transfer) FROM joined")
 
 print("\n================ CHECKS ================")
 print(f"source rows:          {n_raw:>10,}   expected {EXPECTED_SOURCE_ROWS:,}")
@@ -242,7 +268,7 @@ print(f"unmatched senders:    {unm_from:>10,}   expected 0")
 print(f"unmatched receivers:  {unm_to:>10,}   expected 0")
 print(f"missing country:      {no_country:>10,}   expected 0")
 print(f"pattern row not laundering: {pat_not_lau:>4,}   expected 0")
-print(f"self-transfers:       {self_tr:>10,}   (EDA: 591,212 before dedup)")
+print(f"self-transfers:       {self_tr:>10,}   (EDA reference: 591,212)")
 
 assert rows == n_trans, "row count changed during the join - a key is not unique"
 
@@ -257,6 +283,6 @@ con.execute(f"COPY joined TO '{PARQUET.as_posix()}' (FORMAT PARQUET)")
 step(f"parquet done. {PARQUET.stat().st_size / 1e6:.0f} MB")
 
 # Export the CSV used by verify_join.py alongside the pipeline Parquet file.
-step(f"saving {CSV} (takes a minute or two)...")
+step(f"saving {CSV} ...")
 con.execute(f"COPY joined TO '{CSV.as_posix()}' (HEADER, DELIMITER ',')")
 step(f"csv done. {CSV.stat().st_size / 1e6:.0f} MB")

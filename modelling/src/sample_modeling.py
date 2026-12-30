@@ -1,42 +1,24 @@
-"""Transaction scoring models for the subsample prepared by pipeline/02_PREPROCESSING.py.
+"""Load preprocessed transactions, train models and score transactions.
 
-Inputs
-    Split feature and metadata tables plus artifacts.json from preprocessing.
+The modelling pipeline reads feature and metadata tables and artifacts.json
+from preprocessing. It uses this module to fit a single-feature baseline,
+logistic regression and LightGBM. The saved model bundles refer to classes
+in this module so the agents can load them and score transactions.
 
-Outputs
-    Fitted models, alert thresholds and reusable bundles for transaction scoring.
+Training and temporal evaluation use reachable transfers, where at least one
+account is a seed. Legitimate transfers with neither endpoint selected have
+zero probability of inclusion. Labelled laundering transfers in that group
+are retained by the sampler and reported separately. Weighted metrics use
+inverse inclusion probabilities to estimate performance on reachable transfers.
 
-The training script (pipeline/03_MODELLING.py) saves model bundles that the agents
-load for scoring. Keep the serialised classes here so both use the same module path.
+The modelling pipeline selects a minimum of 24 or 48 hours of history for
+training. The history_complete flag identifies the full 48-hour window.
+Temporal evaluation uses transactions dated within the split being evaluated.
 
-Data rules (pipeline/01_EDA.ipynb)
-----------------------------------
-* The preprocessing script removes self-transfers from the sample built by subsample_split.py.
-* ``weight`` (meta) = 1 / inclusion probability. Every metric uses it, so numbers
-  estimate the full 1-10 Sept population. Fitting may or may not use it - chosen
-  on validation (``WEIGHTINGS``).
-* Fit rows: train split, ``history_complete`` (the 48 h windows are full) and
-  *reachable* (below).
-* Evaluation rows: rows dated inside the split (``own_date_split``; earlier rows of
-  schemes moved into the split are all positives with no negatives from their days)
-  and reachable.
-* Reachable: at least one side is a seed account. Hub accounts are never seeds, so
-  a NORMAL transfer between two hubs can never enter the subsample, while a
-  LAUNDERING one always does (laundering rows are kept with probability 1). In the
-  subsample, "both sides not seeds" is therefore 100% laundering - a pure artefact
-  of the sampling. Those rows are left out of fitting and of the weighted metrics
-  (their normal counterparts have weight 0, i.e. are missing) and reported apart.
-
-Models
-------
-* ``RuleModel``   best single feature, direction chosen on train.
-* ``LogRegModel`` logistic regression: log counts, flags, amount buckets, one-hot.
-* ``LGBMModel``   LightGBM with native categoricals, early-stopped on weighted
-                  validation PR-AUC.
-Alerts: each day, the top ``budget`` share of that day's (weighted) transfers.
+The daily alert budget targets a share of weighted transaction volume. The
+actual share can exceed the target when the cutoff row crosses it or multiple
+transactions share the cutoff score.
 """
-
-from __future__ import annotations
 
 import json
 import warnings
@@ -333,11 +315,11 @@ LGBM_PARAMS = dict(
     n_estimators=3000,
     verbose=-1,
 )
-# How the TRAINING rows are weighted (metrics are always weighted):
-#   none        - every subsample row counts once. The subsample is enriched for laundering
-#                 (about 1 in 165 rows instead of 1 in 1,100), which acts as undersampling.
-#   sample      - the sample weights: the fit sees the true class balance (~1:1,100).
-#   sample_sqrt - sample weights, positives up-weighted by sqrt(weighted negatives / positives).
+# LightGBM training weight options. Validation uses the sample weights.
+#   none        - give each training row equal weight.
+#   sample      - use inverse inclusion weights to account for the sampling design.
+#   sample_sqrt - use sample weights and scale positive examples by the square root
+#                 of the weighted negative-to-positive ratio.
 WEIGHTINGS = ("none", "sample", "sample_sqrt")
 
 
@@ -527,7 +509,11 @@ def split_budget_alerts(s, day, w, group, budget: float, group_share: float) -> 
 # Alerts
 # ==============================================================================
 def daily_thresholds(s, day, w, budget: float) -> dict:
-    """Per day: the score of the last row inside the top ``budget`` share of that day's weighted volume."""
+    """Return the daily score cutoff where cumulative weighted volume reaches the target.
+
+    The cutoff includes the row that reaches or crosses the target. Applying
+    the cutoff also includes every row with the same score.
+    """
     s, w, day = np.asarray(s, float), np.asarray(w, float), pd.Series(np.asarray(day))
     out = {}
     for d, idx in day.groupby(day).groups.items():
@@ -562,7 +548,7 @@ def reason_text(contrib: pd.DataFrame, X: pd.DataFrame, top: int = 3) -> list:
 
 
 def save_bundle(path: Path, model, art: dict, budget: float, threshold: float, info: dict) -> None:
-    """model + feature list + category levels + alert rule (daily top-k share, val threshold as fallback)."""
+    """Save the fitted model, feature list, category levels and alert settings."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(
@@ -592,9 +578,9 @@ def score_transactions(
 ) -> pd.DataFrame:
     """Return scores and alert flags, adding reasons when requested and supported.
 
-    ``X`` may hold the categories as text or as Categorical. With ``meta`` (rows of
-    the matching *_meta file: Timestamp and weight), alerts are each day's top
-    ``alert_budget`` share of weighted volume; without it the validation threshold.
+    ``X`` may hold categories as text or as Categorical. With matching metadata,
+    use the timestamps and weights to target the daily alert budget. With no
+    metadata, use the saved validation threshold.
     """
     model = bundle["model"]
     X = cast_categories(X, {"category_levels": bundle["category_levels"]})

@@ -1,2 +1,0 @@
-# Compatibility entry point for pip. Dependencies are defined in pyproject.toml.
--e .

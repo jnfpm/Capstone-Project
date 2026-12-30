@@ -1,6 +1,6 @@
 # Transaction model evaluation
 
-**Training run** 2026-12-08 20:31 / **Test window** 8-10 September 2022 / **Primary model** LightGBM (main)
+**Training run** 2026-12-30 12:36 / **Test window** 8-10 September 2022 / **Primary model** LightGBM (main)
 
 This report compares how well the models rank transactions and how many laundering transactions an analyst team could identify at different daily review budgets. The figures and tables use the synthetic IBM HI-Small dataset.
 
@@ -19,8 +19,8 @@ The test sample contained 205,317 transactions, including 1,493 labelled as laun
 | LightGBM without format features | 0.4254 | 0.3626-0.4750 | 373.6058 | 0.9722 |
 | LightGBM without generator features | 0.3674 | 0.3109-0.4162 | 322.6664 | 0.9721 |
 | LightGBM without generator features + B16b | 0.3651 | 0.3075-0.4145 | 320.6675 | 0.9732 |
-| Logistic regression | 0.1810 | 0.1405-0.2242 | 159.0102 | 0.9784 |
-| Logistic regression without generator features | 0.0251 | - | 22.0517 | 0.9492 |
+| Logistic regression | 0.1838 | 0.1424-0.2268 | 161.4044 | 0.9783 |
+| Logistic regression without generator features | 0.0252 | - | 22.1203 | 0.9492 |
 | Single-feature rule | 0.0137 | - | 12.0299 | 0.7329 |
 
 ![Weighted test precision-recall curves for four models](figures/pr_curves_test.png)
@@ -98,7 +98,7 @@ The table preserves the original identifiers and reported values for comparison 
 | lgbm_all at 0.1%/day: alerts per day, precision / recall | 439, 55.52% / 48.96% |
 | lgbm_all at 0.25%/day: precision / recall | 26.31% / 57.94% |
 | non-ACH laundering recall: plain budget / 20% of budget reserved | 0.0% / 3.1% (overall recall 65.2% -> 62.8%) |
-| PR-AUC logreg_all / rule | 0.1810 / 0.0137 (cycle3_48h) |
+| PR-AUC logreg_all / rule | 0.1838 / 0.0137 (cycle3_48h) |
 | lgbm_all at 0.5%/day: alerts per day | 2,189 |
 | lgbm_all at 0.5%/day: precision / recall | 14.83% (13.21%-16.53%) / 65.24% (56.37%-72.81%) |
 | lgbm_no_generator at 0.5%/day: precision / recall | 11.64% / 51.17% |

@@ -1,7 +1,11 @@
-"""Export data for the app and agents to modelling/runtime_data/. The
-deployed app has no data/ folder. Only the columns the app reads are copied, so no label
-(Is Laundering, Attempt ID, Pattern Type, y) reaches the repository through these files.
-Run again after the preprocessing or the model changes. From the project folder:
+"""Package preprocessed transactions and saved alerts for the app and agents.
+
+The deployed app reads from modelling/runtime_data/ and has no access to the
+preprocessing directory. Export one feature table and one metadata table for
+each split, plus the test alerts from the main LightGBM model. The export
+excludes ground-truth labels and scheme identifiers.
+
+Run from the repository root after regenerating the preprocessing and model outputs.
     uv run python scripts/export_runtime_data.py
 """
 
@@ -15,7 +19,9 @@ PREPROCESSED = config.ROOT / "modelling" / "data" / "processed" / "preprocessed"
 SCORES = config.ROOT / "modelling" / "models" / "test_scores.parquet"
 RUNTIME_DATA = config.ROOT / "modelling" / "runtime_data"
 
-# clear/service.py: the alert's fields, the day's weight, and who is eligible for the daily budget.
+# These fields identify and describe transactions. The service uses the weights,
+# original date splits and seed flags to determine eligibility and volume for
+# the daily alert budget.
 META_COLUMNS = [
     "row_id",
     "Timestamp",
@@ -31,7 +37,9 @@ META_COLUMNS = [
 
 
 def main() -> None:
-    # The feature list of the preprocessing, without the label; the model uses a subset of it.
+    # Read the feature list declared by preprocessing. Export those columns
+    # with row_id so the service can join them to metadata and select the fitted
+    # model's inputs.
     features = json.loads((PREPROCESSED / "artifacts.json").read_text(encoding="utf-8"))["features"]
     RUNTIME_DATA.mkdir(exist_ok=True)
     for split in ("train", "val", "test"):
@@ -42,7 +50,8 @@ def main() -> None:
         )
         table.to_parquet(RUNTIME_DATA / f"{split}_features.parquet", index=False)
 
-    # list_alerts: the model's test alerts, with no ground truth.
+    # Use the saved main-model alert flags to select test transactions for the
+    # alert queue. Keep only the transaction ID, timestamp and score.
     scores = pd.read_parquet(
         SCORES, columns=["row_id", "Timestamp", "score_lgbm_all", "alert_lgbm_all"]
     )

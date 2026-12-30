@@ -1,50 +1,19 @@
-"""CLEAR - Transaction preprocessing
+"""Prepare HI-Small transactions for the modelling stage.
 
-Build model-ready tables for the HI-Small subsample. References to 01_EDA.ipynb
-use A for the full dataset and B for the subsample.
+The subsample determines which transactions receive features. By default,
+the full joined dataset supplies the history used to calculate them.
+The script fits preprocessing rules on the temporal training split,
+applies them to all splits, and exports feature and metadata tables for
+03_MODELLING.py. By default, it also verifies the exported tables.
 
-Inputs
-    data/processed/hi_small_joined.parquet from src/join_sql.py
-    data/processed/sample/{time,group}/ from src/subsample_split.py
-    Missing splits can be built automatically during setup.
-
-Outputs
-    data/processed/preprocessed/ contains feature and metadata tables for each
-    split, artifacts.json, fx_table.csv, hubs.csv, data_dictionary.md and
-    build_report.json. Each feature table includes row_id, 40 features and the label.
-    reports/figures/flag_lift_train.png compares weighted laundering rates by flag.
-
-Verification
-    Section 8 runs src/verify_preprocessing.py to check the exported data.
+Reading guide
+    Sections 0-2 configure the pipeline and match sampled transactions to the
+    full history. Sections 3-5 calculate and transform features. Sections 6-8
+    export the modelling tables and check their contents.
 
 Run from the repository root
     uv run --locked --with matplotlib==3.11.2 python modelling/pipeline/02_PREPROCESSING.py
-
-For a headless run in PowerShell, set $env:MPLBACKEND = "Agg" first.
-Figures are saved even without a display.
 """
-
-# Data sources and leakage controls
-# - Use the time split for sampled rows, labels and weights (EDA B1, B4, B19).
-#   Use the group split of the same sample to check robustness (EDA B4).
-# - Count only transfers strictly before the transaction being scored. Computing history from the
-#   sample gives incorrect account counts for 88.7% of rows, with different errors for laundering
-#   and normal transfers (EDA B6, B19). Use full history by default and reserve HISTORY_FROM =
-#   "sample" for comparisons.
-# - Estimate FX rates, caps and category levels on the weighted training sample.
-#   Identify hubs using all transfers on training dates to count counterparties (EDA A8).
-
-# ==============================================================================
-# 0. Setup and configuration
-# ==============================================================================
-#
-# Settings you may want to change:
-# - BUILD_SAMPLE_IF_MISSING — run subsample_split.py (time and group) and verify_sample.py if
-#   the subsample folders are missing.
-# - HISTORY_FROM — "full" (default, EDA B6) or "sample".
-# - RUN_VERIFY, VERIFY_ROWS — run the independent verification at the end.
-#
-# The constants below are design decisions with their EDA section; they are saved in artifacts.json.
 
 import gc
 import json
@@ -60,6 +29,11 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+# ==============================================================================
+# 0. Setup and configuration
+# ==============================================================================
+# EDA references use A for the full dataset and B for the subsample.
+
 # Resolve data and output paths relative to this script, independent of the working directory.
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -69,18 +43,18 @@ SAMPLE_DIR = ROOT / "data" / "processed" / "sample"
 OUT = ROOT / "data" / "processed" / "preprocessed"
 REPORTS = ROOT / "reports"
 BUILD_SAMPLE_IF_MISSING = True
-HISTORY_FROM = "full"  # "full" (EDA B6) or "sample"
+HISTORY_FROM = "full"  # Use "sample" for comparisons with sample-only history (EDA B6).
 RUN_VERIFY = True
 VERIFY_ROWS = 1000
 
 # ---------------------------------------------------------------- design decisions
-CUTOFF = "2022-09-11"  # EDA A3: from 11 Sept only leftover scheme rows (also dropped by 02)
+CUTOFF = "2022-09-11"  # Exclusive study-window cutoff, also used by subsample_split.py (EDA A3).
 SPLIT_DAYS = {  # same days as subsample_split.py time mode (EDA B4)
     "train": ("2022-09-01", "2022-09-06"),
     "val": ("2022-09-07", "2022-09-07"),
     "test": ("2022-09-08", "2022-09-10"),
 }
-TRAIN_END = "2022-09-07"  # hub list: full-file rows before this date
+TRAIN_END = "2022-09-07"  # Exclusive date cutoff for estimating hubs.
 LOOKBACK_H = 48  # fixed account-history window (section 4)
 PASSTHROUGH_H = 24  # EDA B15: money forwarded within 24 h ...
 PASSTHROUGH_TOL = 0.10  # ... and within 10% of what arrived
@@ -117,14 +91,14 @@ PURPLE, LILAC = "#9947dc", "#c9a6ef"
 # 0.1 Feature list and data dictionary
 # ------------------------------------------------------------------------------
 #
-# Fixed before any data is read, so nothing is chosen by looking at the label. The list follows EDA
-# B19 (rules) and B8–B17b (signals on the train split):
+# The script uses a predefined feature list based on the design rules and training-split
+# analyses in EDA B19 and B8–B17b. It does not select features during preprocessing.
 #
 # - Built: pair history (B14), sender / receiver history and bursts (B12, B13), hub flags (B16),
 #   amount in USD + currency change (B9, B11), countries, cross-border, cross-bank (B9, B10), the
 #   conversion step (B15) and payment format (B8) — the last two are generator artefacts, so the
 #   modelling script trains with and without them.
-# - Kept although weak (B17: weak on their own; cheap, and the report can show they are weak):
+# - Retained for modelling despite weak individual signals in the EDA (B17):
 #   corrected pass-through and dwell (B15), same owner (B9), owner type (B10), distinct
 #   counterparties (B12).
 # - Not built: hour, weekday, round / repeated amounts, account lifetime (B17b), "minutes since last
@@ -201,7 +175,7 @@ META_COLUMNS = [
     "net_24h",
     "net_60m",  # network volume: drift diagnostics only
 ]
-LEAK_COLUMNS = [  # EDA B3 + our own meta
+LEAK_COLUMNS = [  # Identifiers, labels and other metadata excluded from model features (EDA B3).
     TARGET,
     "Attempt ID",
     "Pattern Type",
@@ -377,11 +351,13 @@ print(pd.DataFrame(DECISIONS, columns=["decision", "what and why"]).set_index("d
 # 0.2 The subsample
 # ------------------------------------------------------------------------------
 #
-# Rationale: The rows the model uses come from subsample_split.py: every account touching
-# laundering plus a random share of the others, each with its complete history, and an
-# inverse-probability weight per row (EDA B1). time mode adds the train / val / test split (schemes
-# moved whole to the split of their last row), group mode the robustness split. Both modes draw the
-# same rows. If the folders are missing they are built here, and verify_sample.py must pass.
+# Rationale: subsample_split.py selects all non-hub accounts involved in labelled laundering
+# and a random share of the other non-hub accounts as seeds. It keeps each seed's full history
+# within the study window and retains all labelled laundering transactions, including those
+# with no seed on either side. Each row has an inverse-probability weight (EDA B1).
+# Time mode assigns rows to train, validation or test and moves whole schemes to the split of
+# their last row. Group mode assigns the same sampled rows to splits for a robustness check.
+# If either split is missing, the script builds it and checks it with verify_sample.py.
 
 
 def run(script, *args):
@@ -457,6 +433,8 @@ def count_in_window(ev_id, ev_t, q_id, lo, hi):
     """For each query: events with the same id and lo <= time < hi (seconds). Sorted keys + binary search."""
     k = np.sort(keyed(ev_id, ev_t))
     q_id = np.asarray(q_id, np.int64)
+    # Subtract the insertion index at the start from the index at the end.
+    # A left insertion at both boundaries includes lo and excludes hi.
     return np.searchsorted(k, keyed(q_id, np.maximum(hi, 0)), "left") - np.searchsorted(
         k, keyed(q_id, np.maximum(lo, 0)), "left"
     )
@@ -510,6 +488,7 @@ def two_hop_count(
     (events first_owner -> first_other, x = first_other) AND the pair (q_end -> x) also has an event in
     [t - window, t). pair_keys_sorted = sorted keyed(sender * n_acc + receiver, time) of the history."""
     qi, x = window_neighbors(first_owner, first_other, ev_t, q_mid_owner, q_t, window)
+    # Count each intermediary once per query, even if it made several transfers.
     u = np.unique(qi.astype(np.int64) * n_acc + x)
     qi, x = u // n_acc, u % n_acc
     pk = np.asarray(q_end, np.int64)[qi] * n_acc + x
@@ -564,12 +543,11 @@ print("pandas", pd.__version__, "| history from:", HISTORY_FROM)
 # 1. Data cleaning
 # ==============================================================================
 #
-# Rationale: Every feature looks back at earlier transfers, and those must come from the full file
-# (EDA B6). The same cleaning as subsample_split.py:
+# Use the same transaction window and account keys as subsample_split.py so sample rows
+# can be linked to the full history:
 # - drop rows from 11 Sept on (EDA A3: the generator only finishes running schemes there);
 # - account key "<bank id>:<account number>" (account numbers repeat across banks, EDA A6);
-# - self-transfer = same bank and account on both sides (EDA A5). The joined file's self_transfer
-#   column compares account numbers only, so it is recomputed.
+# - recompute self-transfers from the same bank and account keys used in the join (EDA A5).
 #
 # Each row gets a row_id from a sort on a unique 10-column key, so the subsample rows can be found
 # in it exactly.
@@ -691,13 +669,14 @@ print(f"in memory: {base.memory_usage(deep=True).sum() / 1e9:.2f} GB")
 # match exactly once. The group split is attached from the group folder the same way (same rows,
 # different split).
 #
-# - Scored rows = subsample rows that are not self-transfers (EDA A5). Self rows of the subsample
-#   stay out of X; the full file still provides them as history.
+# - Exclude self-transfers from the scored rows and the historical activity counts.
+#   Keep them available for the conversion flag (EDA A5, B15).
 # - Split = the subsample's time split: own date, except every row of a laundering attempt goes to
 #   the split of the attempt's last row (EDA B4). scheme_moved here is per row: the row sits in a
 #   later split than its own date. scheme_truncated comes from the sampler (scheme continued past 10
 #   Sept).
-# - weight, seed_from, seed_to go to meta only — EDA B3 shows each of them gives the label away.
+# - Keep weight and seed flags in metadata. They reflect the label-dependent sampling design
+#   and could reveal information about the target if used as model inputs (EDA B3).
 #
 # Interpretation: Matched = subsample rows; laundering rows = all laundering rows of 1–10 Sept (the
 # sampler keeps them all); the weighted row total should be close to the full file's.
@@ -735,6 +714,8 @@ def step_attach_sample(log) -> tuple:
     s_group = read_split_files(SAMPLE_DIR / "group", [])
     b_key = key_frame(base)
     b_key["row_id"] = base["row_id"].to_numpy()
+    # Find the full-file row ID for each sample independently. Then attach the
+    # group assignment to the temporal sample using that shared row ID.
     sid = s_time.merge(b_key, on=ROW_KEY, how="inner")
     g = s_group.merge(b_key, on=ROW_KEY, how="inner")[["row_id", "s_split"]].rename(
         columns={"s_split": "group_split"}
@@ -816,16 +797,15 @@ del d, ns, pos
 #
 # Rationale:
 # - One currency (EDA A7). Rates are fixed in this dataset, so each pair's rate is the median of
-#   Amount Received / Amount Paid on cross-currency rows of the subsample's train split (these are
-#   mostly the conversion self-transfers, which the subsample keeps), chained to units per US
-#   dollar.
-#   Rows under 1 unit are skipped (cent rounding) unless a pair only appears on small amounts
-#   (Bitcoin).
-# - Hubs (EDA A8). ≥ 500 distinct counterparties. That is an account total, so it is counted on the
-#   full file (A8) — but on train dates only, so test-day activity does not decide who is a hub.
+#   Amount Received / Amount Paid on cross-currency rows of the temporal training sample.
+#   The median gives each row equal weight. Chain the pair rates to get units per US dollar.
+#   Exclude rows with either amount below one unit to reduce rounding effects. Fall back
+#   to all positive amounts for pairs with no qualifying rows.
+# - Hubs (EDA A8). Count distinct counterparties in either direction, excluding self-transfers
+#   and using training dates only. Flag accounts with at least 500 distinct counterparties.
 #
-# Interpretation: The largest relative spread within a currency pair (fixed rates → about 1%); a
-# short hub list dominated by Oasis Thrift 100428xxx accounts.
+# Report the largest relative spread within a currency pair as a check on the rate estimates,
+# along with the number of hubs identified on training dates.
 
 
 def step_learn(log) -> tuple:
@@ -913,16 +893,15 @@ print(hubs.head(20))
 # 4. Point-in-time feature engineering
 # ==============================================================================
 #
-# Rationale: A feature may only use what a bank knew when the transfer arrived (the account view and
-# the transfer view disagree, and only the transfer view is honest). For a subsample row at time t,
-# every count looks at full-file transfers at strictly earlier timestamps — many transfers share a
-# minute, and "earlier in the same minute" would depend on file order. The one same-minute feature
-# is conversion_before, which looks at the sender's own conversion row (EDA B15).
+# For a transaction at time t, historical counts use strictly earlier timestamps from the
+# selected history source. Transfers recorded in the same minute share a timestamp, so excluding
+# them makes the counts independent of file order. The same-minute conversion_before flag
+# separately checks for a matching conversion by the sender (EDA B15).
+# Minute-level timestamps cannot establish the order of the conversion and the payment.
 #
-# Fixed 48 h window instead of "since 1 Sept". Counted from the start of the data, the same account
-# looks busier on 9 Sept than on 2 Sept and nearly everyone is "brand-new" on 1 Sept: the model
-# would learn the date. A 48 h window (plus 24 h / 60 min bursts) means the same thing every day.
-# Rows in the first 48 h have history_complete = False and stay out of model fitting.
+# Fixed lookback windows avoid increasing the length of available history with each date.
+# Rows in the first 48 h have history_complete = False. The modelling stage selects how
+# much initial history to require when fitting the model.
 #
 # - Pair history (EDA B14): pair_prev_48h, new_pair_48h, reverse_pair_48h
 # - Sender / receiver history (EDA B12): snd_sent_48h, snd_recv_48h, rcv_recv_48h, rcv_sent_48h,
@@ -941,16 +920,17 @@ print(hubs.head(20))
 # - Categories (EDA B8, B10): payment_format, payment_currency, country_from, country_to,
 #   etype_from, etype_to
 #
-# Method: Every count is "events of this account with time in [t − window, t)", found by binary
-# search (np.searchsorted) on the history sorted by (account, time). Distinct counterparties: each
-# earlier transfer of a pair counts for the windows in which it is the pair's first transfer, which
-# is again a pair of binary searches. Self-transfers are never counted.
+# Method: Use binary search on sorted history to locate events in [t - window, t).
+# For distinct-counterparty counts, count the first event for each account pair in the
+# window. Self-transfers are excluded from the history used for these counts.
 
 H48, H24, M60 = LOOKBACK_H * 3600, 24 * 3600, 3600
 
 
 def step_features(log) -> pd.DataFrame:
     """One row per scored subsample row: features + meta. History = base rows HIST (and HIST_SELF)."""
+    # Each query is a sampled transfer between different accounts. Its history
+    # is looked up separately using the configured history source.
     ns = sample_ids[~sample_ids["is_self"]].sort_values("row_id").reset_index(drop=True)
     q = ns["row_id"].to_numpy() - 1  # positions of the scored rows in base
     col = lambda c: base[c].to_numpy()[q]
@@ -968,7 +948,9 @@ def step_features(log) -> pd.DataFrame:
         base["at"].to_numpy()[HIST],
     )
     n_acc = int(max(base["af"].max(), base["at"].max())) + 1
-    pair_id, pinv = np.unique(
+    # Assign the same integer ID to a sender-receiver pair wherever it appears.
+    # This lets the window searches compare both directions using the same index.
+    _, pinv = np.unique(
         np.concatenate([ha * n_acc + hb, a * n_acc + b, b * n_acc + a]), return_inverse=True
     )
     hp = pinv[: len(HIST)]  # history pair id
@@ -976,6 +958,7 @@ def step_features(log) -> pd.DataFrame:
     qr = pinv[len(HIST) + len(q) :]  # the reverse pair (receiver -> sender)
 
     f = pd.DataFrame({"row_id": ns["row_id"].to_numpy()})
+    # Anchor each history window to the timestamp of the transfer being scored.
     w48, w24, w60 = t - H48, t - H24, t - M60
     f["snd_sent_48h"] = count_in_window(ha, ht, a, w48, t)
     f["snd_recv_48h"] = count_in_window(hb, ht, a, w48, t)
@@ -1006,6 +989,8 @@ def step_features(log) -> pd.DataFrame:
             "i": np.flatnonzero(has & (last >= t - PASSTHROUGH_H * 3600)),
         }
     )
+    # Several incoming transfers can share the latest receipt timestamp. Test
+    # each candidate amount and flag the payment if any is within tolerance.
     cand["k"] = keyed(a[cand["i"]], last[cand["i"]])
     inc = pd.DataFrame({"k": keyed(hb, ht), "usd_in": usd_in})
     m = cand.merge(inc, on="k")
@@ -1074,6 +1059,8 @@ def step_features(log) -> pd.DataFrame:
     f["snd_recv_usd_24h"] = np.log1p(sum_in_window(hb, ht, usd_in, a, t - H24, t))
     sent_sum = sum_in_window(ha, ht, usd_out, a, t - H48, t)
     n_sent = f["snd_sent_48h"].to_numpy()
+    # Compare this payment with the sender's previous mean payment in USD.
+    # Use zero when the sender has no earlier outgoing transfer in the window.
     with np.errstate(divide="ignore", invalid="ignore"):
         f["snd_amt_vs_mean_48h"] = np.where(
             n_sent > 0, np.log1p(amount_usd) - np.log1p(sent_sum / n_sent), 0.0
@@ -1117,7 +1104,8 @@ def step_features(log) -> pd.DataFrame:
         f[new] = pd.Series(col(old)).astype(object).fillna("Unknown").astype(str).to_numpy()
     f[TARGET] = col(TARGET).astype(np.int8)
 
-    # meta
+    # Attach metadata for export and evaluation. step_export writes the
+    # FEATURES columns and the target to one table and the metadata to another.
     ts = col("Timestamp")
     day = ts.astype("datetime64[D]")
     att = pd.Series(col("Attempt ID")).astype("Int64")
@@ -1149,15 +1137,12 @@ log("4. point-in-time features")
 feat_raw = step_features(log)
 
 
-# 4.1 Do the EDA signals hold point-in-time, on the subsample?
+# 4.1 Weighted feature diagnostics on the training sample
 # ------------------------------------------------------------------------------
 #
-# Rationale: EDA B8–B17 measured the signals on the train split. This repeats the check on what the
-# model will actually get: train subsample rows with a full 48 h history, weighted (EDA B2 —
-# unweighted rates on the subsample are several times too high). Nothing is dropped based on it.
-#
-# Interpretation: conversion_before, new_pair_48h and reverse_pair_48h should separate the classes
-# most; pass-through and same owner should be weak (B15, B9).
+# Compare weighted laundering rates with and without each flag, using temporal training
+# rows with at least 48 hours of history. Weighting accounts for unequal sampling probabilities
+# (EDA B2). These comparisons are reported for interpretation only.
 
 tr = feat_raw[(feat_raw["split"] == "train") & feat_raw["history_complete"]]
 w, y = tr["weight"].to_numpy(), tr[TARGET].to_numpy()
@@ -1202,14 +1187,15 @@ plt.show()
 # 4.2 Why the history comes from the full file
 # ------------------------------------------------------------------------------
 #
-# Rationale: EDA B6 showed that account counts computed inside the sample are wrong for most rows,
-# because only seed accounts have their full history there. This recomputes three of our features
-# from the subsample alone and compares them with the full-file version, by class.
+# Seed accounts are guaranteed to have their full history in the sample. Other accounts may
+# have incomplete histories (EDA B6). Recompute three counts from sample rows and compare
+# them with the full-history counts for each class.
 #
-# Interpretation: Pair features should agree 100% (every subsample row has a seed on one side, and a
-# seed's history contains every earlier transfer of that pair). Account counts should agree far less
-# often for normal rows than for laundering rows: computed from the sample, the error would depend
-# on the label, which a model would learn. That is why HISTORY_FROM = "full".
+# Interpretation: The table measures agreement for each feature separately by label. The sample
+# has the full pair history when either endpoint is a seed. Labelled laundering rows can also be
+# retained with no seed on either side, so complete pair history is not guaranteed for every row.
+# If account counts agree at different rates across labels, the model could pick up on differences
+# in sample coverage. This is why the default history source is the full dataset.
 
 if HISTORY_FROM == "full":
     sh = (
@@ -1259,18 +1245,20 @@ else:
 # ==============================================================================
 #
 # Rationale:
-# - Caps (EDA B12). Hub accounts produce counts thousands of times above a normal account. Trees do
-#   not care; logistic regression and any scaling would. Each count is capped at its weighted train
-#   99.9th percentile (never below 1); the same cap applies to val and test.
-# - Rare categories. Levels with less than a minimum weighted train volume become "Other"; levels
-#   never seen in train map to "Other" in val / test.
+# - Caps (EDA B12). Cap each count at its weighted 99.9th percentile among temporal
+#   training rows with complete history, with a minimum cap of one. Apply the same cap
+#   across splits to limit extreme values.
+# - Rare categories. Use all temporal training rows to estimate weighted category volumes.
+#   In every split, map categories below the threshold or absent from training to "Other".
 #
-# Both use the subsample weights, so a threshold means "real transfers", not "subsample rows".
+# The sample weights make these thresholds reflect estimated transaction volumes.
 
 
 def step_fit(feat_raw, log) -> tuple:
     """Fit caps and category levels on training rows and apply them across splits."""
     tr = feat_raw[feat_raw["split"] == "train"]
+    # Fit caps on complete history windows. Category frequencies use all
+    # temporal training rows because they describe the transactions themselves.
     trc = tr[tr["history_complete"]]
     caps = {}
     for f in COUNT_FEATURES:
@@ -1281,6 +1269,7 @@ def step_fit(feat_raw, log) -> tuple:
         vol = tr.groupby(c)["weight"].sum()
         levels[c] = sorted(lv for lv in vol.index[vol >= k] if lv != "Other")
     feat = feat_raw.copy()
+    # Apply the training rules to every row, including validation and test.
     n_capped = {f: int((feat_raw[f] > caps[f]).sum()) for f in COUNT_FEATURES}
     for f in COUNT_FEATURES:
         feat[f] = np.minimum(feat[f], caps[f]).astype(np.int32)
@@ -1315,13 +1304,10 @@ print(
 # artifacts.json with everything learned from train, so new transfers can be transformed the same
 # way.
 #
-# For modelling (EDA B4, B19):
-# - pass sample_weight = weight to every metric (and to fitting, if the model uses it);
-# - fit on history_complete rows; cast categoricals with artifacts.json → category_levels + "Other";
-# - report test metrics on rows dated 8–10 Sept (own_date_split == "test"); moved scheme rows belong
-#   in the scheme view;
-# - thresholds by alert volume, not a probability chosen on validation (test prevalence ≈ 2.7×
-#   train, B4).
+# The modelling stage uses weight for population estimates, history_complete to identify
+# rows with a full 48-hour window, and the saved category levels to encode categoricals.
+# The own_date_split field distinguishes the transaction date from its assigned split
+# when an entire scheme moves to a later split (EDA B4).
 
 
 def step_export(feat, out: Path) -> dict:
@@ -1330,6 +1316,7 @@ def step_export(feat, out: Path) -> dict:
     counts = {}
     for name in SPLIT_DAYS:
         d = feat[feat["split"] == name].sort_values("row_id")
+        # Both exports use the same row IDs and order so they can be joined later.
         d[["row_id"] + FEATURES + [TARGET]].to_parquet(
             out / f"{name}_features.parquet", index=False
         )
@@ -1406,11 +1393,9 @@ print(pd.DataFrame(counts).T)
 # 6.1 Drift between splits
 # ------------------------------------------------------------------------------
 #
-# Rationale: The model trains on 1–6 Sept and is judged on 8–10 Sept (EDA B18 checks the signals day
-# by day). PSI compares each numeric feature's weighted val and test distribution with train, on
-# rows with full history, using weighted train deciles. Below 0.1 stable, 0.1–0.25 moderate, above
-# 0.25 large. Count drift that follows daily volume can be tested in modelling with the net_* meta
-# columns.
+# The population stability index (PSI) compares weighted numeric feature distributions
+# in validation and test with training. Use rows with complete history and bin edges
+# based on weighted training deciles.
 
 
 def psi_table(feat) -> pd.DataFrame:
@@ -1423,6 +1408,8 @@ def psi_table(feat) -> pd.DataFrame:
     rows = []
     for f in num:
         tr = frames["train"].sort_values(f)
+        # Define bins once from training. Include open-ended bins so values
+        # outside the training range still contribute to validation and test.
         cw = tr["weight"].cumsum().to_numpy() / tr["weight"].sum()
         edges = np.unique(
             [tr[f].to_numpy()[np.searchsorted(cw, q)] for q in np.linspace(0.1, 0.9, 9)]
@@ -1452,10 +1439,9 @@ print(psi.set_index("feature").to_string(float_format="{:.4f}".format))
 # 7. Data quality checks and dictionary
 # ==============================================================================
 #
-# Every subsample row matched once; scored rows = subsample rows minus self-transfers; laundering
-# rows reconcile; no missing values; no leak / ID column among the features (EDA B3); split and
-# weight equal the subsample's; every attempt in one time split and one group split; moved rows only
-# go to a later split; caps hold everywhere; val / test categories are train levels or "Other".
+# Check that the exported rows reconcile with the sample, required features are present
+# and non-missing, and known leakage columns stay out of the feature list. Check weight
+# constraints, scheme placement in both splits, and the fitted caps and category levels.
 
 
 def run_checks(feat, info, caps, levels) -> list:
@@ -1574,7 +1560,8 @@ def write_dictionary(path: Path, caps, levels, report) -> None:
         "",
         "Use `weight` as sample_weight in every metric (EDA B2). `explained`, `Attempt ID`, `Pattern Type` are "
         "ground truth. `seed_from` / `seed_to` = full history of that account is in the subsample (agent tools). "
-        "`history_complete = False` = first 48 h, leave out of fitting.",
+        "`history_complete = False` marks rows with less than 48 hours of available history. "
+        "The modelling stage selects a minimum of 24 or 48 hours of history for model fitting.",
         "",
         "## Split sizes",
         "",
@@ -1611,23 +1598,17 @@ assert n_ok == len(checks), "a preprocessing check failed - do not use these fil
 # 8. Independent verification
 # ==============================================================================
 #
-# Rationale: The checks above come from the code that built the files, so they share its mistakes.
-# verify_preprocessing.py shares no code with this script. It re-numbers the full file,
-# re-matches every subsample row, re-derives the splits, weights, FX table, hub list, weighted caps
-# and category levels, and recomputes every feature by brute force from strictly earlier rows of the
-# history source, for VERIFY_ROWS random rows plus 300 laundering rows plus 100 rows where each flag
-# is 1, so rare cases are always covered. It was tested by breaking this script on purpose:
-# same-minute leaks, history silently taken from the sample, self-transfers keyed on account number
-# only, hubs or caps fitted on all days, weights dropped, the wrong group split, and an unwindowed
-# reverse pair. Each break made it fail.
-#
-# Interpretation: The last line must read N / N checks passed. Needs about 4 GB of RAM, so the big
-# tables are freed first.
+# The verifier rebuilds row IDs, matches the sample to the joined file, and checks splits,
+# weights, exchange rates, hubs, caps and category levels independently. It also recomputes
+# features by scanning history for VERIFY_ROWS random rows plus up to 300 laundering rows
+# and up to 100 rows per active flag. The conversion check uses same-minute records by design.
+# Release the largest in-memory tables before launching the verifier. Its final summary
+# must show that every check passed.
 
 for _name in (
     "base",
     "feat_raw",
-):  # free memory for the verifier (it loads the full file itself); safe to re-run
+):
     globals().pop(_name, None)
 gc.collect()
 if RUN_VERIFY:

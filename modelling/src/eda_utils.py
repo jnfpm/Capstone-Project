@@ -1,4 +1,4 @@
-"""Shared HI-Small helpers for pipeline/01_EDA.ipynb and the join scripts.
+"""Load and explore the HI-Small transaction, account and scheme files.
 
 Inputs
     Raw transaction, account and scheme files from Kaggle or modelling/data/raw/.
@@ -8,7 +8,8 @@ Outputs
     Parsed tables, descriptive statistics and plots for exploratory analysis.
     Sampling, splitting and feature fitting are handled downstream.
 
-Import this module from the notebook or a script with modelling/src/ on the Python path.
+The join and its verifier use the raw-data path, scheme parser and name
+classifiers. Other functions support standalone exploratory analyses.
 """
 
 from __future__ import annotations
@@ -27,8 +28,8 @@ def find_project_root(start=None):
     own directory as the working directory while VS Code may use the workspace
     root, and a relative ``data/raw`` breaks under one of the two.
 
-    Tries this module's location first (``src/eda_utils.py`` -> root is its
-    parent), then walks up from the working directory.
+    Search from the module directory first, then from the working directory.
+    In this repository the returned directory is modelling/.
     """
     here = Path(__file__).resolve().parent
     for candidate in [here, *here.parents]:
@@ -48,6 +49,8 @@ def find_project_root(start=None):
 
 def get_data_dir(dataset="ealtman2019/ibm-transactions-for-anti-money-laundering-aml"):
     """Fetch raw dataset directory from Kaggle via kagglehub, falling back to local files if offline."""
+    # Prefer the directory returned by KaggleHub. If unavailable, check the
+    # local raw-data layout and the older flat data layout.
     try:
         import kagglehub
 
@@ -154,14 +157,9 @@ def load_accounts(path=DATA_DIR / "HI-Small_accounts.csv"):
 def load_patterns(path=DATA_DIR / "HI-Small_Patterns.txt"):
     """Parse the patterns file into one row per laundering transfer.
 
-    Differs from the original parser in two ways that matter:
-
-    * Each BEGIN/END block gets an ``Attempt ID``. Without it a 14-hop
-      GATHER-SCATTER is 14 unrelated rows and the ground-truth case structure is
-      lost - which is the only thing in this dataset an investigation agent can
-      be scored against.
-    * The block header text ("Max 16-degree Fan-Out", "Max 10 hops") is kept as
-      ``Header Meta``. It is the generator's own description of the scheme.
+    Each attempt block receives a sequential ``Attempt ID`` shared by its
+    transfers. Keep the generator's description in ``Header Meta``. Return
+    the transfers, one header record per attempt, and malformed line numbers.
 
     Bank codes are written zero-padded in this file ("021174") and unpadded in
     the CSV (21174). Both are cast to int here so the join cannot silently miss.
@@ -177,6 +175,7 @@ def load_patterns(path=DATA_DIR / "HI-Small_Patterns.txt"):
             if not line:
                 continue
             if line.startswith("BEGIN LAUNDERING ATTEMPT"):
+                # Set the scheme metadata inherited by the following transfer rows.
                 match = _HEADER_RE.match(line)
                 ptype = match.group(1).strip() if match else "UNKNOWN"
                 meta = (match.group(2).strip() if match else "") or None
@@ -338,14 +337,14 @@ def link_patterns(trans, patterns, keys=None):
 
     Returns (trans_with_pattern, reconciliation).
 
-    The reconciliation is the point of this function. The transaction log flags
-    5,177 rows as laundering; the patterns file explains 3,209 of them. Anything
-    that fails to match is either a generator artefact or a bug in the join, and
-    the EDA has no business claiming the labels are verified until the gap is
-    quantified.
+    The reconciliation distinguishes transactions labelled as laundering from
+    transactions linked to a recorded attempt. A missing attempt alone does
+    not establish a label error. The coverage counts help diagnose unmatched
+    pattern rows and duplicate join keys.
     """
     keys = keys or PATTERN_JOIN_KEYS
 
+    # Keep one pattern record per transaction key to prevent row multiplication.
     right = patterns[keys + ["Attempt ID", "Pattern Type", "Header Meta"]].copy()
     dup_keys = int(right.duplicated(subset=keys).sum())
     right = right.drop_duplicates(subset=keys)
@@ -479,9 +478,9 @@ def currency_consistency(df):
 def account_activity(df):
     """Per-account behavioural profile.
 
-    This is the feature family the whole project rests on - an investigation
-    agent reasons about accounts and their counterparties, not about isolated
-    rows - and the original EDA computed none of it.
+    Aggregate incoming and outgoing activity by account number over the
+    supplied table. These descriptive totals do not represent a rolling
+    history at the time of each transaction.
     """
     sent = df.groupby("Account", observed=True).agg(
         Sent_Count=("Amount Paid", "size"),
@@ -571,7 +570,7 @@ def round_amount_profile(df, column="Amount Paid"):
 
 
 def repeated_amounts(df, min_repeats=3):
-    """Accounts sending the same exact amount repeatedly - a STACK/layering tell."""
+    """Summarise repeated outgoing amounts that meet the minimum repeat count."""
     grp = df.groupby(["Account", "Amount Paid"], observed=True).agg(
         Repeats=("Timestamp", "size"),
         Laundering=("Is Laundering", "sum"),
@@ -881,8 +880,8 @@ def extract_entity_type(series):
 def entity_analysis(trans):
     """Entity type risk, and transfers that stay inside a single entity.
 
-    Moving funds between accounts you already control is a standard layering
-    step, so same-entity transfers are worth measuring directly.
+    Compare transfers between accounts with a shared entity ID against
+    transfers between different entities.
     """
     # Built column by column rather than copying the name columns, which are
     # five million strings each.
@@ -934,16 +933,17 @@ def accounts_per_entity(accounts):
 
 
 def passthrough(trans, window_hours=24, tolerance=0.10):
-    """Money in, money out: funds forwarded shortly after arrival.
+    """Explore whether outgoing amounts resemble recent incoming amounts.
 
     For every outgoing transfer, find that account's most recent *incoming*
     transfer within ``window_hours`` and compare the amounts. An outgoing
     transfer whose value is within ``tolerance`` of what just arrived is a
-    pass-through - the behaviour that distinguishes a conduit account from one
-    that simply holds money.
+    pass-through match in this exploratory summary.
 
-    Implemented with ``merge_asof`` so it stays linear rather than comparing
-    every pair of transfers.
+    This helper groups by account number, permits same-timestamp matches and
+    compares the recorded amounts directly. The modelling pipeline uses its
+    own definition with bank-qualified accounts, strictly earlier receipts
+    and amounts converted to USD.
     """
     # Group on integer codes rather than account strings: merge_asof with a
     # string `by` key over 5M rows and ~500k groups is markedly slower, and the
@@ -1045,7 +1045,11 @@ def lifetime_contrast(life):
 
 
 def integrity_checks(trans, accounts):
-    """Checks the previous EDA never ran, each with a preprocessing consequence."""
+    """Summarise account-number matches, unusual amounts and bank ID mappings.
+
+    The account-number comparison is descriptive. The join uses bank and
+    account number together to identify self-transfers.
+    """
     self_loop = trans["Account"].eq(trans["Account.1"])
     zero_paid = trans["Amount Paid"].eq(0)
     zero_recv = trans["Amount Received"].eq(0)
@@ -1173,10 +1177,10 @@ def draw_attempt(rows, title, ax, node_colour="#9947dc", edge_colour="#6b21a8"):
 
 
 def candidate_features(trans, account_df, life):
-    """One table summarising every candidate signal found in this EDA.
+    """Summarise selected candidate signals by laundering label.
 
-    The handoff artefact for preprocessing: what each feature is, how the two
-    classes differ on it, and whether it is worth carrying forward.
+    The table contains descriptive comparisons. The modelling pipeline
+    defines its feature set and builds timestamped histories separately.
     """
     rows = []
 

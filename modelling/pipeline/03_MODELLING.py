@@ -1,49 +1,22 @@
-"""CLEAR - Transaction modelling
+"""Train and evaluate transaction scoring models on the HI-Small sample.
 
-Train and evaluate the models that score transactions for the alert queue.
-References to B sections in 01_EDA.ipynb concern the HI-Small subsample.
+Read the tables from 02_PREPROCESSING.py, select training settings with
+temporal validation, and evaluate transaction scores and alert budgets.
+Export fitted models, test predictions, metrics and a summary report.
 
-Inputs
-    The tables and artifacts in data/processed/preprocessed/ produced by
-    pipeline/02_PREPROCESSING.py from the sample built by src/subsample_split.py.
-
-Outputs
-    models/ contains txn_scorer.joblib, txn_scorer_no_generator.joblib,
-    test_scores.parquet and metrics.json.
-    reports/ contains model_findings.md and figures/pr_curves_test.png.
+Reading guide
+    Sections 0-4 prepare the data and fit the models. Sections 5-9 evaluate
+    scores and alerts. Sections 10-11 export the models and report.
 
 Run from the repository root
     uv run --locked --with matplotlib==3.11.2 python modelling/pipeline/03_MODELLING.py
-
-For a headless run in PowerShell, set $env:MPLBACKEND = "Agg" first.
-Figures are saved even without a display.
 """
-
-# Evaluation choices from the EDA
-# - Weight metrics to account for the sampling of all laundering accounts and about 7% of normal
-#   accounts (EDA B2, B19). Unweighted rates would be inflated.
-# - Report PR-AUC alongside prevalence, precision and recall. Only about 0.09% of transfers involve
-#   laundering, so accuracy can be misleading (EDA B7).
-# - Rank transfers within each day. Test prevalence is about 2.7 times the training prevalence,
-#   making a fixed threshold unreliable (EDA B4).
-# - Evaluate transactions dated 8-10 September. Earlier transfers assigned to the test split by
-#   scheme lack normal transactions from the same days (EDA B4).
-# - Compare models with and without payment_format, snd_new_format_48h and conversion_before to
-#   measure reliance on generator behaviour (EDA B8, B15, B16b).
-# - Resample sender accounts for confidence intervals because transactions from the same account are
-#   dependent (EDA B4).
-# - Require a full 48 hours of history for fitting (preprocessing section 4).
 
 # ==============================================================================
 # 0. Setup and configuration
 # ==============================================================================
 #
-# Settings you may want to change:
-# - BUDGET — main alert budget: share of each day's transfers that become alerts (0.5% ≈ 5× the
-#   laundering rate). BUDGETS are reported too.
-# - BOOT_B — bootstrap resamples for confidence intervals (200 is enough for a report; 50 for a
-#   quick run).
-# - GRID — LightGBM shapes tried on validation.
+# EDA references to section B in 01_EDA.ipynb refer to the HI-Small sample.
 
 import json
 import sys
@@ -64,12 +37,14 @@ import sample_modeling as SM  # data loading, models, alerts, bundle (pickled cl
 PRE = ROOT / "data" / "processed" / "preprocessed"
 MODELS = ROOT / "models"
 REPORTS = ROOT / "reports"
+# Alert targets are shares of weighted daily volume. The bootstrap resamples
+# sender accounts to account for dependence between their transactions.
 BUDGET = 0.005
 BUDGETS = (0.001, 0.0025, 0.005, 0.01, 0.02)
 BOOT_B = 200
 SEED = 0
 GRID = [dict(num_leaves=nl, min_child_samples=mcs) for nl in (15, 31, 63) for mcs in (20, 100)]
-WEIGHTINGS = ("none", "sample")  # sample_sqrt dropped: it stopped after 1 tree on the real data
+WEIGHTINGS = ("none", "sample")  # Equal row weights or inverse inclusion weights for fitting.
 WARMUPS = (48, 24)  # hours of history a fit row needs (48 = complete 48 h windows)
 FOLDS = [
     ("2022-09-04", "2022-09-05"),  # (fit on train rows dated up to, validate on rows dated)
@@ -98,7 +73,6 @@ PUBLISHED_F1 = {
 
 warnings.filterwarnings("ignore", category=UserWarning)
 pd.set_option("display.width", 170, "display.max_columns", 40, "display.max_colwidth", 80)
-PURPLE, LILAC, GREY = "#9947dc", "#c9a6ef", "#8a8a8a"
 T0 = time.time()
 
 if not (PRE / "artifacts.json").exists():
@@ -110,9 +84,9 @@ D = SM.load_splits(PRE, art)
 SETS = SM.feature_sets(art)
 missing_new = sorted(set(NEW_FEATURES) - set(art["features"]))
 assert not missing_new, f"re-run modelling/pipeline/02_PREPROCESSING.py: features missing {missing_new}"
-# Main sets = the 31 features without the nine EDA B16b graph / behaviour features: on the real data
-# the B16b features did not improve test PR-AUC or F1 (first v4 run: 0.526 with vs 0.537 without),
-# so they are kept only as an ablation ("graph_*").
+# Keep the nine additional graph and behaviour features in the graph_* variants.
+# An earlier test comparison informed their exclusion from the main feature set.
+# Treat the test results for this choice as an exploratory comparison.
 SETS["graph_all"], SETS["graph_no_generator"] = SETS["all"], SETS["no_generator"]
 for k in ("all", "no_format", "no_generator"):
     SETS[k] = [f for f in SETS[k] if f not in NEW_FEATURES]
@@ -128,12 +102,12 @@ print({k: len(v) for k, v in SETS.items()})
 # 1. Data loading and preparation
 # ==============================================================================
 #
-# Rationale: Before training, check what each split contains, raw and weighted. The raw laundering
-# rate of the subsample is several times the real one (EDA B2); the weighted rate is the estimate of
-# the real rate and is the baseline every PR-AUC must be compared with.
+# Compare raw sample prevalence with the estimate obtained from sampling weights.
+# Use the prevalence of the evaluated rows as the reference for average precision.
 #
-# Fit rows = train split, full 48 h history, reachable (1.1). Evaluation rows = rows dated inside
-# the split, reachable.
+# The initial diagnostics and rule baseline use the default 48-hour history
+# requirement. Section 3 compares 24- and 48-hour requirements for LightGBM.
+# Temporal evaluation uses reachable rows dated within the split (see section 1.1).
 
 rows = []
 for s, d in D.items():
@@ -171,10 +145,8 @@ print(
 #
 # Rationale: The sampler excludes hubs from the seed accounts. It keeps all laundering rows and only
 # those normal rows with at least one seed account. A normal transfer between two non-seed accounts
-# (in practice: two hubs) can never be in the subsample, but a laundering one always is. In the
-# subsample those rows are therefore 100% laundering, which a model would learn ("hub to hub =
-# laundering") and which the weights cannot correct (their normal counterparts have no row to carry
-# the weight).
+# has zero inclusion probability, whereas labelled laundering rows are retained.
+# The weights cannot represent legitimate transfers that have no chance of inclusion.
 #
 # Decision. These rows are left out of fitting and of the weighted metrics; how many laundering rows
 # that removes, and whether the model still flags them, is reported in section 7.
@@ -218,16 +190,18 @@ print(f"rule baseline: {rule.feature} ({'higher' if rule.sign > 0 else 'lower'} 
 # 3. Model selection on rolling validation folds
 # ==============================================================================
 #
-# Rationale: One validation day has only a couple of hundred laundering rows, so differences between
-# set-ups are mostly noise. Three folds instead, each fitting on earlier days and validating on the
-# next one (train 1–4 → 5 Sept, 1–5 → 6 Sept, 1–6 → 7 Sept); a set-up is judged on its mean weighted
-# PR-AUC over the folds. Test is never used.
+# Use three successive validation dates (5, 6 and 7 September) to reduce reliance
+# on a single day. Each fold fits on eligible rows through the preceding day and
+# is scored by weighted average precision. The parameter search averages the
+# three scores and uses only the temporal training and validation tables.
+# The folds reuse transformations fitted on the full temporal training split,
+# so the earlier folds are comparisons of configurations under shared preprocessing.
 #
 # Choices, in two stages:
 # 1. Warm-up × training weighting. Warm-up: fit only on rows with 48 h of history (complete
 #    windows), or already from 24 h (more laundering rows, but their 48 h counts are partly empty).
 #    Weighting:
-#    none (each subsample row once, acts as undersampling) or sample (true class balance).
+#    none (equal weight per sampled row) or sample (inverse inclusion weights).
 # 2. Tree shape (GRID) with the winner of stage 1.
 #
 # Folds share days and schemes, so they are not independent; they only rank set-ups.
@@ -246,6 +220,8 @@ REACH = TRVA.meta["reachable"].to_numpy(bool)
 
 def fold(fit_end, val_day, warmup):
     """Select training rows up to the cutoff and eligible rows on the validation day."""
+    # Limit fitting to the temporal training split and the fold's date cutoff.
+    # For validation, select reachable rows by their transaction date.
     fit = (
         (SPL == "train")
         & (DAY <= pd.Timestamp(fit_end)).to_numpy()
@@ -305,19 +281,16 @@ print(f"[{time.time() - T0:5.0f}s] set-up chosen")
 # 4. Final model training
 # ==============================================================================
 #
-# Rationale: With the set-up fixed, train on all train rows (with the chosen warm-up),
-# early-stopping on 7 Sept:
+# Fit the final models on the eligible temporal training rows. LightGBM uses
+# the 7 September validation set for early stopping.
 # - rule — the best single feature (section 2);
 # - logistic regression — log counts, scaled continuous features, flags, amount in 10 buckets,
 #   one-hot categories; one of each pair of features correlated above 0.85 on train is dropped;
 # - LightGBM, each an average of 5 seeds (row and column subsampling make single fits noisy), on:
-#   all (31 features), no_format, no_generator (without payment format and conversion_before), and
-#   the same with the nine graph / behaviour features of EDA B16b (graph_all, graph_no_generator, 40
-#   / 37 features) — the before / after comparison for those features. On the real data they did not
-#   help (section 6.1), so the main model does not use them.
-#
-# no_generator is the honest number for the report: what the model can do from behaviour a real bank
-# would see. all is the ceiling inside this synthetic data.
+#   all (31 features), no_format, no_generator and two graph_* variants.
+#   no_format removes payment_format and snd_new_format_48h. no_generator
+#   also removes conversion_before. The graph_* variants isolate the effect
+#   of the nine additional graph and behaviour features (EDA B16b).
 
 TR = D["train"].subset(SM.fit_mask(D["train"], WARMUP, T_START))
 print(f"fit rows with a {WARMUP} h warm-up: {len(TR):,} ({int(TR.y.sum()):,} laundering)")
@@ -329,7 +302,7 @@ MODELS_FIT = {"rule": rule}
 for name in ("all", "no_generator"):
     MODELS_FIT[f"logreg_{name}"] = SM.fit_logreg(
         TR, SETS[name], art, DROP, weighting="sample", seed=SEED
-    )  # chosen for LightGBM does not suit it
+    )  # Use sample weights for this logistic regression comparison.
 for name in ("all", "no_format", "no_generator", "graph_all", "graph_no_generator"):
     MODELS_FIT[f"lgbm_{name}"] = SM.fit_lgbm_seeds(
         TR, VA, SETS[name], art, weighting=WEIGHTING, params=PARAMS, seeds=SEEDS
@@ -346,12 +319,10 @@ print(val_tab.round(4))
 # 5. Test set evaluation (PR-AUC)
 # ==============================================================================
 #
-# Rationale: Test = rows dated 8–10 Sept, scored once. PR-AUC is shown next to the weighted
-# prevalence (a useless model scores the prevalence) with a 95% interval from resampling sender
-# accounts.
-#
-# The last line shows what happens if the weights are forgotten — the number a careless reader would
-# report (EDA B2).
+# Evaluate reachable transactions dated 8-10 September. Earlier rows moved
+# into test lack comparable negative transactions from those dates.
+# Report weighted average precision alongside prevalence. Resample sender
+# accounts for confidence intervals and show unweighted results for comparison.
 
 S_TE = {k: m.predict_score(TE.X) for k, m in MODELS_FIT.items()}
 test_tab = E.compare(S_TE, TE.y, TE.w)
@@ -393,13 +364,11 @@ plt.show()
 # 6. Alert generation and evaluation
 # ==============================================================================
 #
-# Rationale: An investigation team works through a fixed number of alerts a day. So each day the top
-# BUDGET share of that day's transfers (weighted, i.e. of real transfers) become alerts. Precision =
-# share of alerts that are laundering; recall = share of laundering that is alerted.
-#
-# For comparison, the fixed-threshold rule: the score that gives BUDGET on validation, applied to
-# test unchanged. Expect its alert volume to drift away from BUDGET (test prevalence is ~2.7×
-# train).
+# Rank scores within each day to target a share of weighted transaction volume.
+# Precision measures the laundering share among alerts. Recall measures the
+# share of labelled laundering transfers that trigger an alert.
+# Compare daily ranking with a fixed cutoff chosen on validation and applied
+# to test. Its achieved alert volume can vary as score distributions change.
 
 MAIN = "lgbm_all"
 day = TE.meta["Timestamp"].dt.date.to_numpy()
@@ -419,6 +388,8 @@ print(
     f"(target {BUDGET:.2%}), precision {fixed['precision']:.2%}, recall {fixed['recall']:.2%}"
 )
 
+# The budget table selects a ranked prefix per day. These exported flags
+# include every score at or above the cutoff, so ties can change the alert set.
 ALERTS = {
     k: SM.apply_thresholds(S_TE[k], day, SM.daily_thresholds(S_TE[k], day, TE.w, BUDGET), np.inf)
     for k in S_TE
@@ -452,11 +423,10 @@ print(pd.DataFrame(pdays).set_index("day").round(4))
 # 6.1 Best F1, operating points, the non-ACH blind spot, and what the new features add
 # ------------------------------------------------------------------------------
 #
-# - Best F1 (weighted, best threshold on test) — the measure the IBM paper reports (minority-class
-#   F1).
-#   It is shown next to the published HI-Small results for orientation only: their split (60/20/20
-#   by time on the full file), their features (graph features over the whole graph) and their
-#   threshold choice differ from ours.
+# - Best F1 maximises weighted F1 over thresholds on test. This is a retrospective
+#   comparison and the resulting threshold is not used for exported alerts.
+#   The published HI-Small results provide context. The published split, feature
+#   definitions and threshold selection differ from those used in this evaluation.
 # - Operating points — precision / recall / alerts per day at 0.1%, 0.25% and 0.5% a day.
 # - Non-ACH budget — the model ranks almost only ACH transfers at the top, so laundering paid by
 #   cheque, card, cash or Bitcoin is never alerted. Reserving part of each day's budget for non-ACH
@@ -537,7 +507,7 @@ BEFORE_AFTER = pd.DataFrame(
 print(BEFORE_AFTER.round(4))
 
 
-# 6.2 Experiment: can non-ACH laundering be learned at all?
+# 6.2 LightGBM trained on non-ACH transfers
 # ------------------------------------------------------------------------------
 #
 # Rationale: The main model alerts no laundering paid by cheque, card, cash or Bitcoin, and
@@ -546,8 +516,7 @@ print(BEFORE_AFTER.round(4))
 # non-ACH rows (same set-up, without the payment-format features), and both models are compared on
 # the non-ACH test rows alone.
 #
-# How to read it. PR-AUC near the non-ACH prevalence = no signal. Clearly above it = learnable, and
-# a second alert stream for non-ACH transfers would be worth building.
+# Use non-ACH prevalence as the reference for average precision on this subset.
 
 
 def only(d, mask):
@@ -597,9 +566,8 @@ print(imp.round(4))
 # 7. Detection by laundering pattern
 # ==============================================================================
 #
-# Rationale: Overall recall can hide differences between groups. Breakdowns at the main budget:
-# - explained vs unexplained laundering (EDA A4: the unexplained rows are isolated transfers — a
-#   different population);
+# Overall recall can hide differences between groups. Breakdowns at the main budget:
+# - labelled laundering with and without a recorded Attempt ID (EDA A4);
 # - pattern type and payment format;
 # - schemes: the agent starts an investigation from an alert, so a scheme is caught if at least one
 #   of its transfers dated 8–10 Sept is alerted. Complete schemes and those cut short on 10 Sept
@@ -668,11 +636,11 @@ else:
 # 8. Robustness on the group split
 # ==============================================================================
 #
-# Rationale: The time split measures performance on later days. The group split
-# (subsample_split.py group, EDA B4) asks "does it work on accounts and rings it has never
-# seen?": every scheme cluster and every account sits in one of train / val / test. Same set-up as
-# section 3, refitted. Caps and category levels were fitted on the time-split train (preprocessing),
-# so these numbers carry a small optimism.
+# Refit using group assignments to check performance when scheme clusters
+# are kept together. An account can still appear in another split as a counterparty.
+# Reuse the settings selected with temporal validation and the preprocessing
+# parameters fitted on the temporal training split. Treat this as a robustness
+# comparison under shared preprocessing.
 
 ALL = SM.Data(
     pd.concat([d.X for d in D.values()], ignore_index=True),
@@ -722,13 +690,10 @@ print(GROUP_TAB.round(4))
 # 9. Model explainability
 # ==============================================================================
 #
-# Rationale: The agent needs to explain why a transfer was flagged, and the report has to show the
-# model uses sensible signals. LightGBM gives exact per-row contributions (SHAP values, in
-# log-odds): positive pushes towards "laundering". Shown: gain importance, mean |contribution| over
-# the test alerts, and the top three reasons for a few alerts — the text the agent receives.
-#
-# Interpretation: If payment_format dominates lgbm_all, the "all features" result leans on a
-# generator artefact — the reason no_generator is the number to lead with.
+# Show gain importance and mean absolute feature contributions for flagged
+# transactions. A positive contribution increases a LightGBM member's log-odds
+# of laundering. For the ensemble, average these contributions across members.
+# Format the three strongest contributions for example alerts as agent-facing text.
 
 for k in ("lgbm_all", "lgbm_no_generator"):
     m = MODELS_FIT[k]
@@ -817,6 +782,8 @@ for k in S_TE:
 scores.to_parquet(MODELS / "test_scores.parquet", index=False)
 
 b = SM.load_bundle(MODELS / "txn_scorer.joblib")
+# Exercise the same scoring entry point used by the agents. Supply text
+# categories to check that the bundle restores their training representation.
 X_text = TE.X.copy()
 for c in art["feature_groups"]["categorical"]:
     X_text[c] = X_text[c].astype(str)  # as read straight from the parquet
@@ -833,33 +800,31 @@ print(SM.score_transactions(b, TE.X.iloc[np.flatnonzero(ALERTS[MAIN])[:3]]).to_s
 # 10b. Limitations
 # ==============================================================================
 #
-# 1. Synthetic data. IBM's generator writes most scheme steps as ACH and inserts a conversion
-#    self-transfer before many of them. lgbm_all leans on both; lgbm_no_generator is the number to
-#    lead with.
-# 2. Laundering outside schemes (no Attempt ID, about 4 in 10 test laundering rows) is caught far
-#    less often than scheme laundering (section 7). These rows are isolated transfers; nothing in
-#    the features marks them.
+# 1. Payment format and currency conversion can reflect simulator behaviour.
+#    conversion_before matches a compatible record in the same minute, so the
+#    timestamps cannot establish whether the conversion preceded the payment.
+# 2. Test detection differs between labelled transfers with and without a
+#    recorded Attempt ID (section 7).
 # 3. Non-ACH laundering (cheque, card, cash, Bitcoin) is not alerted by the main model; section 6.2
 #    shows whether a separate model can find it.
-# 4. Unseen accounts. The group split (section 8) is the honest estimate for rings the model has
-#    never seen; it is lower than the time split.
-# 5. Tuning is noisy. Validation folds hold a few hundred laundering rows each; set-up differences
-#    of
-#    ~0.01 PR-AUC are not meaningful.
+# 4. The group comparison reuses temporal preprocessing and permits overlap
+#    through counterparties (section 8).
+# 5. The rolling folds overlap and contain few positive rows. Small differences
+#    in average precision should be interpreted cautiously.
 # 6. Comparison with the IBM paper (best F1) is indicative only: different split, sample and
 #    features.
 # 7. Self-transfers are not scored, so the few labelled-laundering self-transfers (preprocessing:
 #    "scored + self") can never alert.
-# 8. Weighted estimates. All rates are estimates for the full population from a weighted subsample;
-#    the bootstrap intervals show their uncertainty.
+# 8. Weighted rates estimate performance on the eligible transaction population.
+#    The bootstrap intervals describe variability under sender-account resampling.
 
 
 # ==============================================================================
 # 11. Findings and reporting
 # ==============================================================================
 #
-# Collected from the outputs above (nothing here is typed by hand), saved to metrics.json. Use this
-# table for the report; quote PR-AUC with its prevalence and interval.
+# Compile the evaluation results into metrics.json and generate the report
+# from those same values. Report PR-AUC alongside prevalence and confidence intervals.
 
 tt = test_tab.set_index("model")
 mb = budgets[MAIN].set_index("budget").loc[BUDGET]

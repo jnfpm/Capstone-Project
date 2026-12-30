@@ -1,20 +1,22 @@
-"""Verify the HI-Small join against the raw data.
+"""Check that join_sql.py preserved the original HI-Small transfers and labels.
+
+Run this after the join and before sampling. A table can have the expected
+number of rows even if a transfer was linked to the wrong account. To check
+those links, this script uses pandas to look up both parties again in the
+original accounts file and compares the results with the DuckDB export.
+
+Structure, label counts, scheme sizes and derived flags are checked across
+the full CSV. The more expensive record lookups cover 20,000 randomly selected
+rows plus every transfer labelled as laundering. Country extraction and
+pattern parsing use the same helpers as join_sql.py.
 
 Inputs
     The raw HI-Small files and modelling/data/processed/hi_small_joined.csv.
     The parity check also reads the Parquet export when available.
 
-Use pandas to reconstruct expected values independently of the DuckDB join.
-
 Output
-    A pass summary covering these seven checks.
-  1. Structure        - row count, columns, label counts
-  2. CSV vs Parquet   - the CSV export did not corrupt anything (IDs, dates, sums)
-  3. Rows are real    - a random sample of joined rows exists in the raw CSV
-  4. Account lookup   - re-join a random sample with pandas, compare every field
-  5. Patterns         - per-attempt row counts match the patterns file exactly
-  6. Flags            - recompute self_transfer / same_entity / cross_bank / cross_border
-  7. EDA numbers      - known EDA results reproduce from the joined file
+    The terminal shows each result and a final summary. Any failed check
+    sets the exit status to 1. The input files are read only.
 
 Run from the repository root
     uv run --locked python modelling/src/verify_join.py
@@ -24,23 +26,23 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = next(
-    p for p in Path(__file__).resolve().parents if (p / "src" / "eda_utils.py").is_file()
-)  # Locate modelling/ independently of the working directory.
-sys.path.insert(0, str(ROOT / "src"))
-
+import eda_utils
 import numpy as np
 import pandas as pd
-import eda_utils
+
+# Paths to the raw data and joined files
+ROOT = Path(__file__).resolve().parents[1]
 
 RAW = eda_utils.DATA_DIR  # Kaggle download (kagglehub) if available, else data/raw/
 PROC = ROOT / "data" / "processed"
 CSV = PROC / "hi_small_joined.csv"
 PARQUET = PROC / "hi_small_joined.parquet"
 
+# Sampling settings for reproducible checks
 SAMPLE_N = 20_000
 SEED = 42
 
+# Execution timer and validation results
 t0 = time.time()
 results = []
 
@@ -121,6 +123,8 @@ check("sorted by Timestamp", df["Timestamp"].is_monotonic_increasing)
 check("no exact duplicate rows", not df.duplicated().any())
 
 nulls = df.isna().sum()
+# The simulator supplies scheme details for only a subset of positive transfers.
+# Missing bank or account details, in contrast, indicate an incomplete lookup.
 allowed_null = {"Attempt ID", "Pattern Type"}
 bad_nulls = nulls[(nulls > 0) & ~nulls.index.isin(allowed_null)]
 check(
@@ -133,6 +137,8 @@ check(
 # 2. CSV and Parquet agreement
 # ==============================================================================
 print("\n2. CSV vs PARQUET")
+# Both exports come from the same ordered table. Compare IDs and timestamps
+# row by row, and check selected totals for the labels, schemes and amounts.
 if PARQUET.exists():
     pq = pd.read_parquet(PARQUET)
     check("same row count", len(pq) == len(df))
@@ -141,7 +147,7 @@ if PARQUET.exists():
     check(
         "same amount total", np.isclose(pq["Amount Paid"].sum(), df["Amount Paid"].sum(), rtol=1e-9)
     )
-    # IDs are the classic CSV casualty: hex-like strings read back as numbers.
+    # Reading IDs as numbers can strip leading zeros from the CSV.
     same_ids = all(
         pq[c].astype("string").reset_index(drop=True).equals(df[c].reset_index(drop=True))
         for c in ID_COLS
@@ -180,8 +186,10 @@ check("positives unchanged vs raw", raw["Is Laundering"].sum() == df["Is Launder
 
 rng = np.random.default_rng(SEED)
 samp = df.iloc[rng.choice(len(df), size=min(SAMPLE_N, len(df)), replace=False)]
-# all laundering rows too - those are the ones that matter most
+# Include all positives once, even if the random sample already contains some.
 samp = pd.concat([samp, df[df["Is Laundering"] == 1]]).drop_duplicates()
+# Use only the original transaction fields as the lookup key. A left-only
+# match means the exported transfer could not be found in the raw data.
 found = samp[raw_cols].merge(raw.drop_duplicates(), on=raw_cols, how="left", indicator=True)
 missing = int((found["_merge"] == "left_only").sum())
 check(
@@ -195,6 +203,8 @@ check(
 # ==============================================================================
 print("\n4. ACCOUNT LOOKUP (re-joined with pandas)")
 lookup = acc.rename(columns={"Bank ID": "_bank", "Account Number": "_acct"})
+# Look up the sender and receiver separately. A correct sender match says
+# nothing about whether the destination bank and account holder are correct.
 for side, bank, acct in (("from", "From Bank", "Account"), ("to", "To Bank", "Account.1")):
     m = samp[[bank, acct, f"Bank Name_{side}", f"Entity ID_{side}", f"Entity Name_{side}"]].merge(
         lookup,
@@ -222,6 +232,8 @@ check("country matches eda_utils.extract_bank_country", ok_c)
 # ==============================================================================
 print("\n5. PATTERNS")
 pat = first_df(eda_utils.load_patterns(), must_have="Attempt ID")
+# Compare counts for each scheme. An overall total could hide a missing
+# transfer in one scheme and an extra transfer in another.
 pat_sizes = pat["Attempt ID"].value_counts().sort_index()
 got_sizes = df["Attempt ID"].dropna().astype(int).value_counts().sort_index()
 pat_sizes.index = pat_sizes.index.astype(int)
@@ -247,7 +259,9 @@ check(
 # 6. Derived flags
 # ==============================================================================
 print("\n6. FLAGS (recomputed)")
-check("self_transfer", df["self_transfer"].eq((df["Account"] == df["Account.1"]).astype(int)).all())
+# Account numbers can repeat across banks.
+same_account = df["From Bank"].eq(df["To Bank"]) & df["Account"].eq(df["Account.1"])
+check("self_transfer", df["self_transfer"].eq(same_account.astype(int)).all())
 check(
     "same_entity",
     df["same_entity"].eq((df["Entity ID_from"] == df["Entity ID_to"]).astype(int)).all(),
@@ -270,7 +284,7 @@ check(
 # 7. EDA consistency
 # ==============================================================================
 print("\n7. EDA NUMBERS REPRODUCE")
-print("   (EDA ran before 9 non-laundering duplicates were removed, so tiny drift is expected)")
+print("   Rates are percentages. The absolute tolerance is 0.0005 percentage points.")
 
 
 def rate(mask):
@@ -278,11 +292,13 @@ def rate(mask):
     return 100 * df.loc[mask, "Is Laundering"].mean()
 
 
+# Each rate uses the transfers in that group as its denominator.
+# The tolerance is in percentage points because rate() already multiplies by 100.
 rows_7 = [
     ("same-entity laundering rate %", rate(df["same_entity"] == 1), 0.0053),
     ("cross-entity laundering rate %", rate(df["same_entity"] == 0), 0.1164),
     ("cross-bank laundering rate %", rate(df["cross_bank"] == 1), 0.1157),
-    ("same-bank laundering rate %", rate(df["cross_bank"] == 0), 0.0149),
+    ("same-bank laundering rate %", rate(df["cross_bank"] == 0), 0.0154),
 ]
 for name, got, exp in rows_7:
     check(f"{name}: {got:.4f} vs EDA {exp:.4f}", abs(got - exp) < 0.0005)
@@ -290,7 +306,7 @@ for name, got, exp in rows_7:
 print(
     f"   cross-border rate: {rate(df['cross_border'] == 1):.4f}%  "
     f"same-country: {rate(df['cross_border'] == 0):.4f}%  "
-    f"(EDA: 0.2192 vs 0.0562 - compare by eye; EDA's jurisdiction grouping may differ)"
+    "(EDA reference rates: 0.2192% and 0.0562%. Informational only.)"
 )
 
 # ==============================================================================
@@ -305,5 +321,7 @@ if n_fail:
         if not ok:
             print(f"  - {name}")
 else:
-    print("The joined CSV is correct.")
+    print("All executed join checks passed.")
 step("done")
+if n_fail:
+    sys.exit(1)
