@@ -29,7 +29,7 @@ chat-turn                          trace: question, answer, outcome, tools used
 │  │  │  └─ model-call
 │  │  └─ defense_response          only when points are still open
 │  │     └─ model-call
-│  └─ mediator                     only after a successful debate; metadata: attempt
+│  └─ mediator                     only after a successful debate, metadata: attempt
 │     ├─ mediator investigation    its checks, made once
 │     │  ├─ chat-model-call        the Mediator chooses a check (up to 6 lookups)
 │     │  ├─ compare_transactions   transfers in time order, gaps, currencies
@@ -93,12 +93,10 @@ region. The app's data notice tells users this. API keys are never recorded.
 
 ## Token caching
 
-For Anthropic calls, `input` is the uncached input, and `cache_creation_input_tokens` and
-`cache_read_input_tokens` are counted apart; their sum is the total input. The tool loops of
-Prosecution, Defense and the Mediator's checks request five-minute caching (`cache_requested`
-in the generation's metadata), and a nonzero cache read confirms reuse. The chat, drafts,
-revisions, debate turns and the Mediator's assessment do not. `PROMPT_CACHING=false` in `.env`
-turns it off.
+For Anthropic calls, `input` counts only uncached tokens. Add `cache_creation_input_tokens` and
+`cache_read_input_tokens` for the total. The tool loops of Prosecution, Defense and the
+Mediator's checks cache their prompts for five minutes (`PROMPT_CACHING=false` in `.env` turns
+it off).
 
 ## Configuration
 

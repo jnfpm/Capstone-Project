@@ -222,13 +222,9 @@ Each test alert ran once per frozen version and was never rerun.
 | Run | Result |
 |---|---|
 | 4208632 (TP) v1 and 4831090 (FP) v1, 24 Dec | Complete, each with one wording error |
-| 4208632 (TP) v2, 29 Dec | **Failed.** The only run with the final version (`25d28ea`). The Mediator assessed only finding 1 of 3, so validation rejected the answer. Trace `cf854d8e7e966b887326d266215c8996` |
+| 4208632 (TP) v2, 29 Dec | **Failed, no assessment.** The only run with the final version (`25d28ea`) |
 | 4831090 (FP) v2, 29 Dec | Complete, facts correct |
 
-4208632 v2 failed because the schema used a list, which can only require one item. After the
-test, the schema got one required key per finding (`finding_1` to `finding_N`). With the
-Anthropic API the answer must follow the schema, so this error can no longer happen: every
-later run assessed every finding. The test result stays as it was.
-
-These criteria were written after the test alerts ran, and a few alerts cannot measure overall
-accuracy.
+Why 4208632 v2 failed and what changed is in
+[docs/TRACING.md](../../docs/TRACING.md#a-failure-we-found-and-what-we-changed). The test result
+stays as it was.
