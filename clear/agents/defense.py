@@ -1,28 +1,9 @@
-"""Create an independent defense report or the opening debate reply."""
+"""Write the defense's report, and its first reply to the prosecution in the debate."""
 
-from clear.case_context import CaseContext
+from clear.case_context import CaseContext, require_flagged_alert
 from clear.contracts import AgentReport, DefenseReply
+from clear.llm import TextGenerator, generate_defense_reply, generate_report
 from clear.tools.investigation_tools import Investigation
-from clear.llm import TextGenerator, generate_report, generate_defense_reply
-
-
-def _require_flagged_alert(context: CaseContext) -> None:
-    """Both the independent report and the reply require a selected alert."""
-    evidence = list(context.evidence)
-    # Defense reviews the same flagged cases as prosecution. Its role is to
-    # examine the strength of the evidence, not to clear unflagged transactions.
-    # The flag currently depends on the text produced by build_case_context;
-    # this check must stay consistent with that builder and the prosecution check.
-    alert_item = next(
-        (
-            item
-            for item in evidence
-            if item.source == "model_output" and item.description.startswith("Model output alert: ")
-        ),
-        None,
-    )
-    if alert_item is None or not alert_item.description.lower().endswith(": true"):
-        raise ValueError("defense review requires an alert flagged by the model.")
 
 
 def create_report(
@@ -31,9 +12,10 @@ def create_report(
     text_generator: TextGenerator | None = None,
     investigation: Investigation | None = None,
 ) -> AgentReport:
-    """Assess uncertainty and alternative interpretations of a flagged alert."""
-    _require_flagged_alert(context)
-    # Scripted report tests already supply a complete packet and must stay offline.
+    """Investigate a flagged alert and look for doubts and other explanations."""
+    require_flagged_alert(context, "defense")
+    # In a real review, the defense looks for its own evidence with the tools.
+    # Tests pass in a fake model and all the evidence up front, so they skip that step.
     evidence = context.evidence
     if text_generator is None:
         evidence = (investigation or Investigation(context)).gather("defense")
@@ -47,9 +29,10 @@ def create_reply(
     *,
     text_generator: TextGenerator | None = None,
 ) -> DefenseReply:
-    """Respond once, after both independent reports have been produced."""
-    _require_flagged_alert(context)
-    # Reports are passed as arguments to discuss, never added to case evidence.
+    """Answer the prosecution's points, once both reports are written."""
+    require_flagged_alert(context, "defense")
+    # The two reports are opinions to discuss, not facts,
+    # so we keep them separate from the case evidence.
     return generate_defense_reply(
         context.evidence, prosecution, defense, text_generator=text_generator
     )

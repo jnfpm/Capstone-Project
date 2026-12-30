@@ -236,3 +236,23 @@ def build_case_context(
         seen_evidence_ids.add(evidence_id)
 
     return CaseContext(alert_id=alert_id, evidence=tuple(evidence))
+
+
+def require_flagged_alert(context: CaseContext, side: str) -> None:
+    """Stop the review unless the scoring model flagged this transaction.
+
+    Prosecution and defense both call this before they start; side only names who asked.
+    """
+    # build_case_context writes the flag as text, "Model output alert: True", so that's what
+    # we look for. If that wording changes there, it has to change here too.
+    # A high score isn't enough: the flag itself has to be there and say true.
+    alert_item = next(
+        (
+            item
+            for item in context.evidence
+            if item.source == "model_output" and item.description.startswith("Model output alert: ")
+        ),
+        None,
+    )
+    if alert_item is None or not alert_item.description.lower().endswith(": true"):
+        raise ValueError(f"{side} review requires an alert flagged by the model.")

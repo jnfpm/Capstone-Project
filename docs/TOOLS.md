@@ -105,9 +105,9 @@ and the mediator's assessment. A completed review is saved in the store.
   - If a complete review cannot be saved, it is still returned, with a
     `warning`: the model calls are not thrown away.
 - **External calls**
-  - A new review can make up to 18 model calls, in addition to the chat
-    request, and more if a rejected debate turn or mediator answer is asked
-    again. The application asks the user to agree to the provider-data
+  - A new review can make up to 24 model calls, in addition to the chat
+    request: up to 20, plus 4 if every debate turn and the mediator's answer
+    have to be asked again. The application asks the user to agree to the provider-data
     notice before enabling chat. A saved review makes none.
 - **Saved reviews**
   - Saved in the store (`reviews` in MongoDB, or the local SQLite file), so
