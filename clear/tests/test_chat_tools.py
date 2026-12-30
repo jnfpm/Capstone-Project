@@ -11,7 +11,7 @@ import pandas as pd
 
 from clear.tools import chat_tools
 from clear.case_context import CaseContext
-from clear.agents.chat_agent import execute_tool
+from clear.agents.chat_agent import ToolExecutionError, execute_tool
 from clear.tools.chat_tools import make_chat_tools
 from clear.contracts import (
     AgentReport,
@@ -357,17 +357,48 @@ class SavedReviewTests(_TempDecisionStore):
         self.assertIsNone(self.store.latest_review(11))
 
     def test_the_case_page_does_not_keep_a_review_without_an_assessment(self):
-        chat_tools._REVIEW_CACHE.clear()
         with patch(
             "clear.service.review_alert",
             side_effect=[_fake_review(mediator_failed=True), _fake_review()],
         ) as review:
-            chat_tools.run_review(11, self.store)
-            self.assertIsNone(chat_tools.saved_review(11))
+            first = chat_tools.run_review(11, self.store)
+            self.assertFalse(first["complete"])
+            self.assertEqual(first["failed_stage"], "mediator")
+            self.assertIsNone(chat_tools.saved_review(11, self.store))
             chat_tools.run_review(11, self.store)
 
         self.assertEqual(review.call_count, 2)
-        self.assertIsNotNone(chat_tools.saved_review(11))
+        self.assertIsNotNone(chat_tools.saved_review(11, self.store))
+
+    def test_a_case_page_review_is_saved_and_the_assistant_reads_it(self):
+        with patch("clear.service.review_alert", return_value=_fake_review()) as review:
+            from_case_page = chat_tools.run_review(11, self.store)
+            from_assistant = execute_tool("review_alert", {"row_id": 11}, self.tools)
+            again_on_case_page = chat_tools.run_review(11, self.store)
+
+        self.assertTrue(from_case_page["complete"])
+        self.assertFalse(from_case_page["from_saved_review"])
+        self.assertTrue(from_assistant["from_saved_review"])  # no second set of model calls
+        self.assertTrue(again_on_case_page["from_saved_review"])
+        self.assertEqual(review.call_count, 1)
+        self.assertEqual(self.store.latest_review(11)["row_id"], 11)
+
+    def test_an_assistant_review_is_shown_on_the_case_page(self):
+        with patch("clear.service.review_alert", return_value=_fake_review()):
+            execute_tool("review_alert", {"row_id": 11}, self.tools)
+
+        shown = chat_tools.saved_review(11, self.store)
+        self.assertIsNotNone(shown)
+        self.assertTrue(shown["complete"])
+
+    def test_the_case_page_reports_an_unreadable_store(self):
+        with (
+            patch.object(
+                self.store, "latest_review", side_effect=sqlite3.OperationalError("locked")
+            ),
+            self.assertRaises(ToolExecutionError),
+        ):
+            chat_tools.saved_review(11, self.store)
 
     def test_a_failed_review_is_not_saved(self):
         with patch(

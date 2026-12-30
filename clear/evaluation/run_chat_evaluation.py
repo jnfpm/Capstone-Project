@@ -276,9 +276,9 @@ def run_case(case: dict[str, Any], *, session_prefix: str, transactions: Store) 
     saved: list[dict[str, Any]] = []
     row: dict[str, Any] = {"id": case["id"], "group": case["group"], "turns": turns,
                            "tool_calls": calls, "decisions_saved": saved}
-    # Saved cases and reviews from an earlier case must not leak into this one.
+    # Saved cases from an earlier case must not leak into this one. Reviews are kept in the
+    # store, which is new for every case (below).
     chat_tools._CASE_CACHE.clear()
-    chat_tools._REVIEW_CACHE.clear()
     start = perf_counter()
     with tempfile.TemporaryDirectory() as temp:
         store = seeded_store(Path(temp), case.get("seed_decisions", []), transactions,

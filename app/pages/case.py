@@ -15,7 +15,8 @@ import auth
 import case_view as view
 from clear import config, tracing
 from clear.agents.chat_agent import ToolExecutionError
-from clear.tools.chat_tools import alert_case, run_review, saved_review
+from clear.tools.chat_tools import alert_case, review_document, run_review, saved_review
+from clear.contracts import Evidence
 from clear.decisions import DECISION_VALUES, MAX_NOTE_LENGTH, record_decision
 from clear.store import STORE_ERRORS
 from alerts_data import STATUS_BY_DECISION, load_alerts
@@ -101,7 +102,18 @@ def show_review() -> None:
         "wrongdoing. The decision is yours.",
     )
     demo_key = f"demo_review_{row_id}"
-    review = saved_review(row_id)
+    # A complete review whose save failed: shown in this session so the AI calls are not lost.
+    unsaved_key = f"unsaved_review_{row_id}"
+    # Reviews are read from the store, the same ones the assistant reads, so they survive a
+    # restart and a review run in either place is shown in both.
+    try:
+        review = saved_review(row_id, store)
+    except ToolExecutionError as error:
+        review = None
+        st.warning(f"Could not load the saved review: {error}")
+    if review is None and unsaved_key in st.session_state:
+        review = st.session_state[unsaved_key]
+        st.warning(str(review["warning"]))
     is_demo = review is None and demo_key in st.session_state
     if is_demo:
         # Kept apart from real reviews, so the assistant never sees made-up text.
@@ -115,6 +127,8 @@ def show_review() -> None:
             st.rerun()
 
     if review is None:
+        if notice := st.session_state.pop(f"review_notice_{row_id}", None):
+            st.warning(notice)
         st.write(
             f"Not run yet. The prosecution, defense and mediator agents debate this alert's "
             f"evidence. This makes up to {REVIEW_CALLS} AI model calls and can take a few minutes."
@@ -129,11 +143,23 @@ def show_review() -> None:
                     with tracing.request_trace(
                         "case-review", session_id=None, input={"row_id": row_id}
                     ) as trace:
-                        run_review(row_id, store)
-                        trace.update(metadata={"outcome": "reviewed"})
+                        result = run_review(row_id, store)
+                        trace.update(metadata={
+                            "outcome": "reviewed" if result["complete"] else "incomplete",
+                            "from_saved_review": result["from_saved_review"],
+                        })
                 except ToolExecutionError as error:
                     st.error(f"The review could not be completed: {error}")
                 else:
+                    if not result["complete"]:
+                        # Not saved, so after the rerun the page would look as if nothing ran.
+                        stage = result["failed_stage"] or "an unknown stage"
+                        st.session_state[f"review_notice_{row_id}"] = (
+                            f"The last review stopped at {stage} and has no mediator "
+                            "assessment, so it was not saved. Running it again makes new AI calls."
+                        )
+                    elif "warning" in result:
+                        st.session_state[unsaved_key] = result
                     st.rerun()
                 finally:
                     tracing.flush()
@@ -144,50 +170,54 @@ def show_review() -> None:
             from clear.service import review_alert
 
             try:
-                st.session_state[demo_key] = review_alert(
+                # The same document as a saved review, but kept only in this session.
+                st.session_state[demo_key] = review_document(row_id, review_alert(
                     row_id, store=store, text_generator=demo_text_generator()
-                )
+                ))
             except (ValueError, LookupError, *STORE_ERRORS) as error:
                 st.error(f"The demo review failed: {error}")
             else:
                 st.rerun()
     else:
-        context = review.debate.context or (case.context if case else None)
-        by_id = {item.id: item for item in context.evidence} if context else {}
+        # The review is a saved review document (clear/tools/chat_tools.py, review_document).
+        # Its own cited evidence comes first; the case's evidence fills any gap.
+        by_id = {item["id"]: Evidence(**item) for item in review.get("cited_evidence", [])}
+        for item in case.context.evidence if case else ():
+            by_id.setdefault(item.id, item)
 
         def labels(ids: list[str]) -> list[str]:
             return [view.evidence_label(by_id[key]) for key in ids if key in by_id]
 
+        if reviewed_at := review.get("reviewed_at"):
+            st.caption(f"Saved review · {reviewed_at} · {review.get('model', '')}")
+
         # Every later turn answers a numbered prosecution finding, so group them by number.
-        turns: dict[int, list[tuple[str, object]]] = {}
-        for speaker, reply in (
-            ("Defense reply", review.debate.defense_reply or review.defense_reply),
-            ("Prosecution rebuttal", review.debate.prosecution_rebuttal),
-            ("Defense response", review.debate.defense_response),
+        turns: dict[int, list[tuple[str, dict]]] = {}
+        for speaker, key in (
+            ("Defense reply", "defense_reply"),
+            ("Prosecution rebuttal", "prosecution_rebuttal"),
+            ("Defense response", "defense_response"),
         ):
-            for item in reply.replies if reply else []:
-                turns.setdefault(item.prosecution_finding, []).append((speaker, item))
-        verdicts = {
-            finding.prosecution_finding: finding
-            for finding in (review.mediation.findings if review.mediation else [])
-        }
+            for item in review.get(key, []):
+                turns.setdefault(item["prosecution_finding"], []).append((speaker, item))
+        verdicts = {finding["prosecution_finding"]: finding for finding in review.get("mediation", [])}
 
         st.html(view.debate_flow())
 
         # Level 1: the mediator's conclusion, one verdict per prosecution finding.
         with st.container(key="mediator_block"):  # styles: case_view.css()
-            st.html(view.mediator_header([item.outcome for item in verdicts.values()]))
-            for number, finding in enumerate(review.debate.prosecution.findings, start=1):
+            st.html(view.mediator_header([item["outcome"] for item in verdicts.values()]))
+            for number, finding in enumerate(review.get("prosecution", []), start=1):
                 if number > 1:
                     st.divider()
                 found = verdicts.get(number)
                 st.html(view.verdict(
                     number,
-                    finding.claim,
-                    found.outcome if found else None,
-                    found.assessment if found else "",
-                    found.open_questions if found else [],
-                    labels(found.evidence_ids) if found else [],
+                    finding["claim"],
+                    found["outcome"] if found else None,
+                    found["assessment"] if found else "",
+                    found["open_questions"] if found else [],
+                    labels(found["evidence_ids"]) if found else [],
                 ))
                 # Level 2: how the two sides argued this finding.
                 if number in turns:
@@ -196,7 +226,8 @@ def show_review() -> None:
                     with st.expander(f"How the debate went · {count} {turn_word}"):
                         st.html("".join(
                             view.debate_turn(
-                                speaker, item.position, item.claim, labels(item.evidence_ids)
+                                speaker, item["position"], item["claim"],
+                                labels(item["evidence_ids"]),
                             )
                             for speaker, item in turns[number]
                         ))
@@ -206,12 +237,12 @@ def show_review() -> None:
         prosecution_column, defense_column = st.columns(2, gap="large")
         prosecution_column.html(view.opening_argument(
             "prosecution", "Prosecution", "Why this alert may be suspicious.", "P",
-            [(item.claim, labels(item.evidence_ids))
-             for item in review.debate.prosecution.findings],
+            [(item["claim"], labels(item["evidence_ids"]))
+             for item in review.get("prosecution", [])],
         ))
         defense_column.html(view.opening_argument(
             "defense", "Defense", "Why it may be legitimate.", "D",
-            [(item.claim, labels(item.evidence_ids)) for item in review.debate.defense.findings],
+            [(item["claim"], labels(item["evidence_ids"])) for item in review.get("defense", [])],
         ))
 
 

@@ -54,12 +54,9 @@ MAX_CACHED_ALERTS = 32  # Bound memory used by cached cases.
 COMPLETE_STOP_REASONS = ("max_rounds_reached", "no_pending_objections")
 
 # Built cases, shared by every conversation in this process and cleared when the app restarts.
-# The assistant's reviews are not kept here: completed ones are saved in the store, which
-# outlives a restart.
+# Reviews are not kept here: completed ones are saved in the store, which outlives a restart,
+# and the case page and the assistant read the same saved reviews.
 _CASE_CACHE: OrderedDict = OrderedDict()
-# Reviews run from the case page (run_review, saved_review), kept until the app restarts.
-# saved_review and run_review used this name without defining it.
-_REVIEW_CACHE: OrderedDict = OrderedDict()
 
 
 def _list_alerts(arguments: dict[str, object]) -> dict[str, object]:
@@ -146,40 +143,29 @@ def alert_case(row_id: int, store: Store):
     return _cached_alert_case(row_id, store)
 
 
-def saved_review(row_id: int):
-    """The review already run for this alert in this app, or None. Never calls a model."""
-    return _REVIEW_CACHE.get(row_id)
+def saved_review(row_id: int, store: Store) -> dict[str, object] | None:
+    """The newest completed review of this alert in the store, or None. Never calls a model.
 
-
-def run_review(row_id: int, store: Store):
-    """Run the prosecution/defense/mediator review once and keep it for both the assistant
-    and the case page. Makes model calls only when no saved review exists.
-
-    Raises ToolExecutionError when the review cannot be completed.
+    The case page reads the same saved reviews as the assistant's get_review, so a review run
+    in either one is shown in both and survives an app restart.
+    Raises ToolExecutionError when the saved reviews cannot be read.
     """
-    result = _REVIEW_CACHE.get(row_id)
-    if result is not None:
-        return result
-    from clear.service import review_alert
-
     try:
-        result = review_alert(row_id, store=store)
-    except (
-        *STORE_ERRORS,
-        AnthropicAPIError,
-        GoogleAPIError,
-        ImportError,
-        LookupError,
-        RuntimeError,
-        ValueError,
-    ) as error:
-        raise ToolExecutionError(str(error)) from error
-    # Keep only a review with a mediator assessment. An incomplete one (a debate turn or
-    # the mediator failed twice, as in test run 4208632 v2) would otherwise be shown again
-    # as if it were finished.
-    if result.mediation is not None:
-        _remember(_REVIEW_CACHE, row_id, result)
-    return result
+        return store.latest_review(row_id)
+    except STORE_ERRORS as error:
+        raise ToolExecutionError(f"Could not read saved reviews: {error}") from error
+
+
+def run_review(row_id: int, store: Store) -> dict[str, object]:
+    """The case page's review: the same as the assistant's review_alert tool.
+
+    Returns the saved review if there is one (no model calls). Otherwise runs the review and
+    saves it when complete. An incomplete review (a debate turn or the mediator failed twice,
+    as in test run 4208632 v2) is returned with complete=False and a warning, and is not saved.
+    A complete review that could not be saved also carries a warning.
+    Raises ToolExecutionError when the review cannot be run.
+    """
+    return _review_alert(store, {"row_id": row_id})
 
 
 def _get_alert_details(store: Store, arguments: dict[str, object]) -> dict[str, object]:
@@ -240,7 +226,7 @@ def _cited_evidence(result) -> list[dict[str, object]]:
     return [asdict(item) for item in debate.context.evidence if item.id in ids]
 
 
-def _review_document(row_id: int, result) -> dict[str, object]:
+def review_document(row_id: int, result) -> dict[str, object]:
     """One review as a JSON-ready document: what the assistant reads and what the store keeps.
 
     A review is complete only when the debate ended in one of its two successful ways and the
@@ -304,7 +290,7 @@ def _review_alert(store: Store, arguments: dict[str, object]) -> dict[str, objec
     ) as error:
         raise ToolExecutionError(str(error)) from error
 
-    review = _review_document(row_id, result)
+    review = review_document(row_id, result)
     if not review["complete"]:
         return {
             **review,
