@@ -300,7 +300,9 @@ store and cannot add evidence. Evidence IDs use the same short labels (`E1`,
 | get_evidence | ids: 1–10 evidence IDs | The full source, reference and text of each, plus the IDs that do not exist. |
 
 Invalid arguments, unknown references and an exhausted budget return errors
-that the mediator can act on. It has five tool rounds and up to six lookups. The
+that the mediator can act on. It has five tool rounds and up to six lookups.
+Invalid arguments are rejected before a lookup is counted; an unknown transfer
+reference or evidence ID still uses one. The
 checks run once per review: when the assessment is rejected and asked again,
 the second attempt reuses them. The lookups made, and the full result of each
 transfer comparison, go into the assessment prompt as "Your checks before this

@@ -15,7 +15,6 @@ and SQLite files support offline workflows. Signing in still requires MongoDB.
 | `clear/service.py` | Load the saved scorer, score an alert's day and build its case |
 | `clear/orchestrator.py` | Coordinate Prosecution, Defense and Mediator in `clear/agents/` |
 | `clear/tools/investigation_tools.py` | Read-only access to case evidence and legal passages |
-| `clear/tools/mediator_tools.py` | The mediator's read-only checks of the finished debate |
 | `clear/store.py` | Read transaction data and persist decisions and completed reviews |
 | `clear/evaluation/` | Evaluate the agents and regulatory retrieval |
 | `modelling/pipeline/` | Explore data, build features and train the scorer using `modelling/src/` |
@@ -70,8 +69,7 @@ an alert's newest decision, and in `reviews` its newest review. The review index
 ## Saved reviews
 
 A review makes up to 24 model calls, second attempts included: two independent reports, a
-two-round debate and the mediator. The mediator's own checks of the debate, which run once
-before its assessment, add up to 6 more (see `docs/TOOLS.md`). `review_alert` (`clear/tools/chat_tools.py`) turns each review into one document with the
+two-round debate and the mediator. `review_alert` (`clear/tools/chat_tools.py`) turns each review into one document with the
 reports, every debate turn, the mediator's assessment, the evidence they cite, and when, with
 which provider and model, and how the debate ended. A review is **complete** only when the
 debate ended in one of its two successful ways (`max_rounds_reached`, `no_pending_objections`)
