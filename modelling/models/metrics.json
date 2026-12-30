@@ -12,7 +12,7 @@
     "lgbm_all at 0.1%/day: alerts per day, precision / recall": "439, 55.52% / 48.96%",
     "lgbm_all at 0.25%/day: precision / recall": "26.31% / 57.94%",
     "non-ACH laundering recall: plain budget / 20% of budget reserved": "0.0% / 3.1% (overall recall 65.2% -> 62.8%)",
-    "PR-AUC logreg_all / rule": "0.1810 / 0.0137 (cycle3_48h)",
+    "PR-AUC logreg_all / rule": "0.1838 / 0.0137 (cycle3_48h)",
     "lgbm_all at 0.5%/day: alerts per day": "2,189",
     "lgbm_all at 0.5%/day: precision / recall": "14.83% (13.21%-16.53%) / 65.24% (56.37%-72.81%)",
     "lgbm_no_generator at 0.5%/day: precision / recall": "11.64% / 51.17%",
@@ -73,9 +73,9 @@
       "rows": 73754,
       "positives": 229,
       "prevalence": 0.0004854861907670437,
-      "pr_auc": 0.05340008833909241,
-      "pr_auc_lift": 109.99301186038467,
-      "roc_auc": 0.9667559405026545
+      "pr_auc": 0.05650028286305476,
+      "pr_auc_lift": 116.37876408757819,
+      "roc_auc": 0.9667992139270543
     },
     {
       "model": "rule",
@@ -91,9 +91,9 @@
       "rows": 73754,
       "positives": 229,
       "prevalence": 0.0004854861907670437,
-      "pr_auc": 0.0164314290210108,
-      "pr_auc_lift": 33.84530669152499,
-      "roc_auc": 0.9520438580506314
+      "pr_auc": 0.016350304057988107,
+      "pr_auc_lift": 33.67820623724735,
+      "roc_auc": 0.95207306284231
     }
   ],
   "test": [
@@ -152,19 +152,19 @@
       "rows": 205317,
       "positives": 1493,
       "prevalence": 0.0011385701936979034,
-      "pr_auc": 0.18104425261401508,
-      "pr_auc_lift": 159.0101810289015,
-      "roc_auc": 0.9784357923052125,
-      "pr_auc_95ci": "0.1405-0.2242"
+      "pr_auc": 0.18377021175403557,
+      "pr_auc_lift": 161.40437609487896,
+      "roc_auc": 0.9783225113389049,
+      "pr_auc_95ci": "0.1424-0.2268"
     },
     {
       "model": "logreg_no_generator",
       "rows": 205317,
       "positives": 1493,
       "prevalence": 0.0011385701936979034,
-      "pr_auc": 0.025107404038171962,
-      "pr_auc_lift": 22.0516962214046,
-      "roc_auc": 0.9491705581593696,
+      "pr_auc": 0.025185516138434234,
+      "pr_auc_lift": 22.120301653634105,
+      "roc_auc": 0.949234397999663,
       "pr_auc_95ci": ""
     },
     {
@@ -297,57 +297,57 @@
       {
         "model": "logreg_all",
         "budget": 0.001,
-        "alerts": 624,
-        "alert_rate": 0.0010071766790750304,
-        "precision": 0.33921289657474607,
-        "recall": 0.3000669792364367,
-        "true_positives": 448,
-        "lift": 297.9288395676634,
-        "alerts_per_day": 440.2348343510799
+        "alerts": 622,
+        "alert_rate": 0.0010049159568240634,
+        "precision": 0.33542276112785324,
+        "recall": 0.2960482250502344,
+        "true_positives": 442,
+        "lift": 294.5999842473049,
+        "alerts_per_day": 439.2466773510764
       },
       {
         "model": "logreg_all",
         "budget": 0.0025,
-        "alerts": 1095,
-        "alert_rate": 0.002508428803792472,
-        "precision": 0.19669915953385506,
+        "alerts": 1093,
+        "alert_rate": 0.0025015442876307587,
+        "precision": 0.19724049655894876,
         "recall": 0.4333556597454789,
         "true_positives": 647,
-        "lift": 172.75980051348964,
-        "alerts_per_day": 1096.4290197160044
+        "lift": 173.23525387428379,
+        "alerts_per_day": 1093.419812001999
       },
       {
         "model": "logreg_all",
         "budget": 0.005,
-        "alerts": 1668,
-        "alert_rate": 0.005005490338430573,
-        "precision": 0.11396066453318873,
-        "recall": 0.5010046885465506,
-        "true_positives": 748,
-        "lift": 100.09103098251832,
-        "alerts_per_day": 2187.889429696332
+        "alerts": 1679,
+        "alert_rate": 0.005003160390437669,
+        "precision": 0.11447100981266119,
+        "recall": 0.5030140656396517,
+        "true_positives": 751,
+        "lift": 100.5392644619272,
+        "alerts_per_day": 2186.8710142683212
       },
       {
         "model": "logreg_all",
         "budget": 0.01,
-        "alerts": 2884,
-        "alert_rate": 0.010009964334273974,
-        "precision": 0.06826144574796915,
-        "recall": 0.6001339584728734,
-        "true_positives": 896,
-        "lift": 59.953656020333995,
-        "alerts_per_day": 4375.334618158923
+        "alerts": 2891,
+        "alert_rate": 0.010010311024214024,
+        "precision": 0.0687161736944499,
+        "recall": 0.6041527126590757,
+        "true_positives": 902,
+        "lift": 60.3530410990913,
+        "alerts_per_day": 4375.486155611587
       },
       {
         "model": "logreg_all",
         "budget": 0.02,
-        "alerts": 5213,
-        "alert_rate": 0.020004204523000658,
-        "precision": 0.041362659482727805,
-        "recall": 0.7267247153382451,
-        "true_positives": 1085,
-        "lift": 36.32859854550395,
-        "alerts_per_day": 8743.796244960778
+        "alerts": 5223,
+        "alert_rate": 0.020017557639642095,
+        "precision": 0.04141126135738757,
+        "recall": 0.7280643000669792,
+        "true_positives": 1087,
+        "lift": 36.37128530731168,
+        "alerts_per_day": 8749.632864508118
       }
     ],
     "rule": [
@@ -546,11 +546,11 @@
       "f1_pct": 42.50789671984105
     },
     "logreg_all": {
-      "f1": 0.35148862226991323,
-      "precision": 0.3774508717430087,
-      "recall": 0.32886805090421967,
-      "threshold": 0.9904600388048322,
-      "f1_pct": 35.14886222699133
+      "f1": 0.3491258735500195,
+      "precision": 0.37118973000865485,
+      "recall": 0.32953784326858676,
+      "threshold": 0.990302381702747,
+      "f1_pct": 34.91258735500195
     }
   },
   "non_ach_budget": [
@@ -648,9 +648,9 @@
       "min_child_samples": 20
     },
     "budget": 0.005,
-    "trained": "2026-12-08 20:31",
+    "trained": "2026-12-30 12:36",
     "fit_rows": 325015,
-    "preprocessed": "2026-12-08 20:13:19",
+    "preprocessed": "2026-12-30 12:26:01",
     "history_from": "full"
   }
 }

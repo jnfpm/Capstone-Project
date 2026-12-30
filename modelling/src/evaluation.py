@@ -1,35 +1,17 @@
-"""Evaluation for the transaction-scoring models.
+"""Evaluate transaction scores and alert decisions.
 
-Inputs
-    Labels (y), model scores (s), alert flags and, where applicable, inverse
-    sampling weights (w). Date and scheme analyses also use transaction metadata.
+The modelling pipeline uses this module to compare ranking metrics, evaluate
+alert budgets, summarise detection by scheme, estimate uncertainty and draw
+precision-recall curves. The caller selects the eligible transactions before
+passing their labels (y), scores (s), sampling weights (w) and metadata.
 
-Outputs
-    Metrics, summary tables and plots used by pipeline/03_MODELLING.py.
-    At roughly 0.1% prevalence, accuracy alone hides missed positives.
-
-* PR-AUC (average precision), always next to the split's prevalence, and ROC-AUC.
-* Alert budgets, two ways:
-  - fixed threshold: set on VAL, carried to TEST unchanged. Its alert volume
-    changes as the score distribution shifts.
-  - daily top-k (main): each day, alert the top X% of that day's transfers.
-    The last selected row can take weighted volume just above the target.
-* Own-date view: test rows whose own date is in the test period. Earlier rows of
-  schemes that end in test ("moved" rows) are all positives with no negatives
-  from their days, so they inflate precision; they are reported separately.
-* Breakdowns of recall by pattern type, explained vs unexplained positives and
-  payment format.
-* Scheme-level catch rate: the agent starts an investigation from an alert, so
-  a scheme counts as caught if at least one of its transfers is alerted.
-* Confidence intervals by resampling sender accounts (rows of one account are
-  not independent).
-* Drift: population stability index (PSI) of every feature, train vs val/test.
-
-Use unit weights for full-population data in functions accepting w.
-The per_day summary reports unweighted counts and rates.
+Read average precision alongside prevalence because laundering is rare.
+Use inverse inclusion weights for sampled data and unit weights when every
+transaction is represented once. The general-purpose budget_table, per_day
+and psi_table helpers are available for standalone analyses. The current
+modelling script uses its own daily summary, and preprocessing computes PSI
+separately.
 """
-
-from __future__ import annotations
 
 import numpy as np
 import pandas as pd
@@ -48,6 +30,8 @@ def headline(y, s, w) -> dict:
     """Combine raw row and positive counts with weighted ranking metrics."""
     ap = average_precision_score(y, s, sample_weight=w)
     p = prevalence(y, w)
+    # Keep observed sample counts alongside weighted rates. Dividing average
+    # precision by prevalence gives its lift over the prevalence baseline.
     return {
         "rows": len(y),
         "positives": int(np.sum(y)),
@@ -71,8 +55,14 @@ def compare(models_scores: dict, y, w) -> pd.DataFrame:
 # Alert budgets
 # ==============================================================================
 def threshold_for_budget(s, w, budget: float) -> float:
-    """Score threshold that alerts ``budget`` (fraction) of the weighted volume."""
+    """Return the score where cumulative weighted volume reaches the target.
+
+    Applying this score as a threshold includes every transaction tied at the
+    cutoff, so the resulting alert volume can exceed the target.
+    """
     order = np.argsort(-s, kind="mergesort")
+    # Accumulate weighted volume from the highest score down. The first
+    # position at or above the target determines the cutoff score.
     cw = np.cumsum(w[order]) / w.sum()
     k = int(np.searchsorted(cw, budget, side="left"))
     return float(s[order][min(k, len(s) - 1)])
@@ -81,6 +71,8 @@ def threshold_for_budget(s, w, budget: float) -> float:
 def at_threshold(y, s, w, thr: float, n_days: float | None = None) -> dict:
     """Count scores at or above the cutoff and compute weighted alert rates and metrics."""
     a = s >= thr
+    # Precision divides the weight of alerted positives by the weight of all
+    # alerts. Recall uses the weight of all positives as its denominator.
     tp = float(w[a & (y == 1)].sum())
     alerts_w = float(w[a].sum())
     pos_w = float(w[y == 1].sum())
@@ -107,10 +99,12 @@ def budget_table(
     thresholds_from: tuple | None = None,
     n_days: float | None = None,
 ) -> pd.DataFrame:
-    """Precision / recall when alerting the top ``budget`` share of transfers.
+    """Compare precision and recall at fixed thresholds for several budget targets.
 
-    ``thresholds_from=(s_val, w_val)`` -> thresholds are set on that (validation)
-    data and applied here; otherwise they are set on this data (optimistic).
+    When thresholds_from is supplied, choose cutoffs from those reference
+    scores and weights, then apply them to the evaluation data. Otherwise,
+    choose and evaluate cutoffs on the same data. The modelling pipeline
+    computes its fixed-threshold comparison directly.
     """
     rows = []
     for b in budgets:
@@ -120,13 +114,21 @@ def budget_table(
 
 
 def daily_topk(s, day, w, budget: float) -> np.ndarray:
-    """Boolean alerts: within each day, the top ``budget`` share of weighted volume."""
+    """Select the shortest ranked prefix that reaches the daily budget target.
+
+    The last selected row can take weighted volume above the target. Stable
+    sorting preserves input order among equal scores, so a tie at the cutoff
+    can be split. The exported alerts use a score threshold that includes all
+    rows tied at the cutoff.
+    """
     s, w = np.asarray(s, float), np.asarray(w, float)
     day = pd.Series(np.asarray(day))
     alert = np.zeros(len(s), bool)
     for _, idx in day.groupby(day).groups.items():
         idx = np.asarray(idx)
         order = idx[np.argsort(-s[idx], kind="mergesort")]
+        # Reset the budget each day. Add one because the search returns the
+        # zero-based position of the final row to include.
         cw = np.cumsum(w[order]) / w[idx].sum()
         k = int(np.searchsorted(cw, budget, side="left")) + 1
         alert[order[:k]] = True
@@ -159,7 +161,10 @@ def daily_budget_table(y, s, w, day, budgets=(0.001, 0.0025, 0.005, 0.01, 0.02))
 
 
 def per_day(day, y, alert) -> pd.DataFrame:
-    """Summarise observed daily counts, precision and recall without sampling weights."""
+    """Summarise daily counts, precision and recall without sampling weights.
+
+    The modelling pipeline builds its daily summary separately with weights.
+    """
     d = pd.DataFrame({"day": np.asarray(day), "y": y, "alert": alert}).assign(
         tp=lambda d: d.alert & (d.y == 1)
     )
@@ -181,6 +186,8 @@ def per_day(day, y, alert) -> pd.DataFrame:
 def recall_breakdown(meta: pd.DataFrame, alert: np.ndarray, by: str) -> pd.DataFrame:
     """Recall among positives, grouped by a meta column (positives have weight 1)."""
     pos = meta["y"].to_numpy() == 1
+    # Group only labelled positives, retaining missing values as a separate
+    # group so their detection rate remains visible.
     vals = ["(none)" if pd.isna(v) else v for v in meta.loc[pos, by].tolist()]
     d = pd.DataFrame({by: vals, "caught": alert[pos]})
     t = d.groupby(by)["caught"].agg(positives="size", caught="sum")
@@ -189,13 +196,18 @@ def recall_breakdown(meta: pd.DataFrame, alert: np.ndarray, by: str) -> pd.DataF
 
 
 def scheme_catch(meta: pd.DataFrame, alert: np.ndarray) -> pd.DataFrame:
-    """One row per attempt: rows, rows alerted, caught (>= 1 alert), first alert position.
+    """Summarise each attempt and mark it as caught when any row triggers an alert.
 
-    Pass only the rows that CAN alert (e.g. rows dated inside the test window): rows of a scheme that
-    were moved into the split from earlier days are never scored, and counting them would understate
-    row recall and push the first alert to a later step."""
+    Pass only rows eligible for alerts, such as transactions dated within
+    the test window. first_alert_step is the zero-based position among those
+    rows, ordered by timestamp and then row_id. A value of zero means the
+    first eligible transaction triggered an alert. The value is missing when
+    the scheme has no alerts.
+    """
     m = meta.assign(alert=alert)
     m = m[m["Attempt ID"].notna()].sort_values(["Attempt ID", "Timestamp", "row_id"])
+    # Number eligible rows within each attempt. The row ID breaks ties when
+    # two transactions share a timestamp.
     m["pos"] = m.groupby("Attempt ID").cumcount()
     g = m.groupby("Attempt ID")
     out = pd.DataFrame(
@@ -221,6 +233,8 @@ def scheme_summary(sc: pd.DataFrame) -> pd.DataFrame:
         median_first_alert_step=("first_alert_step", "median"),
     )
     t["catch_rate"] = t["caught"] / t["schemes"]
+    # Pool transfers across schemes for row recall. Each scheme contributes
+    # one observation to the separate scheme-level catch rate.
     t["row_recall"] = t["row_recall"] / t["rows"]
     return t.drop(columns="rows")
 
@@ -252,6 +266,8 @@ def cluster_bootstrap(
     rng = np.random.default_rng(seed)
     vals = []
     for _ in range(B):
+        # Draw as many accounts as in the original sample, with replacement.
+        # Scale every row of an account by the number of times it was drawn.
         mult = np.bincount(rng.integers(0, G, G), minlength=G)[codes]
         ww = w * mult
         keep = ww > 0
@@ -261,6 +277,8 @@ def cluster_bootstrap(
         if metric == "pr_auc":
             vals.append(average_precision_score(yy, ss, sample_weight=ww))
         elif alert is not None:
+            # Keep the original alert decisions fixed while reweighting the
+            # transactions. The daily ranking is not rerun for each draw.
             vals.append(at_alerts(yy, ww, alert[keep])[metric])
         else:
             vals.append(at_threshold(yy, ss, ww, budget_thr)[metric])
@@ -279,6 +297,7 @@ def cluster_bootstrap(
 # ==============================================================================
 def _psi(p, q, eps=1e-6):
     """Compute the population stability index for aligned bin proportions."""
+    # Give empty bins a small positive floor so log ratios stay finite.
     p = np.clip(p, eps, None)
     q = np.clip(q, eps, None)
     return float(np.sum((p - q) * np.log(p / q)))
@@ -287,15 +306,22 @@ def _psi(p, q, eps=1e-6):
 def psi_table(
     train: pd.DataFrame, w_train, others: dict, numeric, categorical, bins: int = 10
 ) -> pd.DataFrame:
-    """PSI of each feature: train vs each other split (weighted).
+    """Compare feature distributions using the population stability index (PSI).
 
-    Numeric: train quantile bins (ties collapse, so binary flags get 2 bins).
-    Rule of thumb: < 0.1 stable, 0.1-0.25 moderate, > 0.25 big shift.
+    For numeric features, use unweighted training quantiles to define bin
+    edges and collapse repeated edges. Use sampling weights to estimate the
+    proportions within bins and categories. The preprocessing pipeline uses
+    a separate PSI implementation with weighted training quantiles.
+
+    Interpret values up to 0.1 as stable, up to 0.25 as moderate drift,
+    and larger values as substantial drift.
     """
     rows = []
     for c in numeric:
         x = train[c].to_numpy(float)
         edges = np.unique(np.quantile(x, np.linspace(0, 1, bins + 1)))
+        # Use the same training-derived bins for every split. Open ends
+        # include values outside the range observed in training.
         edges = (
             np.r_[-np.inf, edges[1:-1], np.inf]
             if len(edges) > 2
@@ -320,6 +346,8 @@ def psi_table(
         for k, (d, ww) in others.items():
             q = pd.Series(ww, index=d[c].astype(str)).groupby(level=0).sum()
             q = q / q.sum()
+            # Align categories before comparison so levels present in only
+            # one split are still included in the drift estimate.
             idx = p.index.union(q.index)
             r[k] = _psi(
                 p.reindex(idx, fill_value=0).to_numpy(), q.reindex(idx, fill_value=0).to_numpy()

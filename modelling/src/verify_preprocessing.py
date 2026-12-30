@@ -1,31 +1,22 @@
-"""Verify the outputs of pipeline/02_PREPROCESSING.py independently.
+"""Verify the modelling tables produced by pipeline/02_PREPROCESSING.py.
 
-Inputs
-    The joined transactions, sample splits and preprocessing outputs under
-    modelling/data/processed/.
+Read the joined transactions, sample splits and preprocessing outputs from
+modelling/data/processed/. The checks report whether the outputs agree with
+the source data and preprocessing rules.
 
-Checks
-    Recompute expected results using PyArrow, pandas and NumPy.
+Sections A and B compare transaction identities, labels, timestamps, weights
+and split assignments. Section C checks training-derived settings against
+the available data, including checking caps against already capped counts.
+Section D recalculates features for randomly selected rows, with extra
+examples of labelled laundering and rare signals. Historical counts use
+earlier timestamps. The conversion_before flag checks for a same-minute match.
 
-  A. rows        re-numbers the full joined file, re-matches every subsample row
-                 (time and group folders) to it, checks the scored rows are exactly
-                 the subsample's non-self rows, labels, weights, seed flags
-  B. splits      split = the subsample's time split and follows the scheme rule,
-                 group split = the group folder, moved / truncated / explained /
-                 history flags
-  C. train-only  FX table (subsample train split), hub list (history, train dates),
-                 weighted caps, weighted category levels
-  D. brute force every feature of N random rows, plus laundering rows and rows where
-                 each flag is 1, recomputed from strictly earlier rows of the history source
+By default, the preprocessing stage calls this verifier after exporting its
+tables. The final summary reports how many checks passed.
 
-Output
-    A pass count for the checks above. Allow about 4 GB of memory for the full file.
-
-Run from the repository root (also called by preprocessing section 8 by default)
+Run from the repository root
     uv run --locked python modelling/src/verify_preprocessing.py --rows 1000
 """
-
-from __future__ import annotations
 
 import argparse
 import json
@@ -138,6 +129,8 @@ def main(argv=None) -> int:
     # ==========================================================================
     # Full file
     # ==========================================================================
+    # Rebuild row IDs from the transaction key so the exported identifiers
+    # can be checked against the joined file.
     print("loading the joined file ...", flush=True)
     raw = read(args.joined, KEY + [target, "Attempt ID"] + ROW_COLS)
     n_joined = len(raw)
@@ -165,6 +158,8 @@ def main(argv=None) -> int:
     # ==========================================================================
     # Subsample
     # ==========================================================================
+    # Match the temporal and group exports independently to the joined rows.
+    # The source filename identifies each row's assigned split.
     print("matching the subsample ...", flush=True)
 
     def load_folder(mode, extra):
@@ -238,6 +233,12 @@ def main(argv=None) -> int:
         print(f"\n{sum(ok for _, ok, _ in results)} / {len(results)} checks passed")
         return 1
     pos = X["row_id"].to_numpy() - 1
+    # Check the timestamp itself before using the exported dates to check splits
+    # and history flags. The flags can agree even if the time of day differs.
+    check(
+        "metadata timestamps match the joined transactions by row_id",
+        np.array_equal(M["Timestamp"].to_numpy(), raw["Timestamp"].to_numpy()[pos]),
+    )
     check(
         "labels equal the raw rows' labels",
         (raw[target].to_numpy()[pos] == X[target].to_numpy()).all(),
@@ -278,6 +279,8 @@ def main(argv=None) -> int:
         "own_date_split matches the row date",
         (own == M["own_date_split"].astype(str).to_numpy()).all(),
     )
+    # Reconstruct the temporal rule from the full joined window. Every row in
+    # an attempt follows the split of that attempt's latest timestamp.
     ar = raw.dropna(subset=["Attempt ID"])
     last = ar.groupby("Attempt ID")["Timestamp"].max()
     att_split = dict(zip(last.index, date_split(last.dt.normalize(), split_days)))
@@ -318,6 +321,8 @@ def main(argv=None) -> int:
     # C. Training-only transformations
     # ==========================================================================
     print("\nC. train-only statistics", flush=True)
+    # Compare the exported USD rates with currency-pair medians from temporal
+    # training rows. Allow a tolerance for rounding and chained rates.
     tr_pos = st.loc[st["s_split"] == "train", "row_id"].to_numpy() - 1
     tr = raw.iloc[tr_pos]
     pc, rc = tr["Payment Currency"].astype(str), tr["Receiving Currency"].astype(str)
@@ -372,13 +377,16 @@ def main(argv=None) -> int:
     trm = (X["_split"] == "train").to_numpy()
     xt = trm & M["history_complete"].to_numpy()
     wts = M["weight"].to_numpy(dtype=float)
+    # The exported counts already have the caps applied. Check that they
+    # respect those caps and that their weighted quantiles are consistent
+    # with them. Recovering the original quantiles would require uncapped counts.
     bad_caps = []
     for f, cap in art["caps"].items():
         qv = wquantile(X[f].to_numpy()[xt], wts[xt], S["cap_quantile"])
         if not (X[f].max() <= cap and (qv == cap or (cap == 1 and qv <= 1))):
             bad_caps.append(f"{f} (cap {cap}, weighted quantile {qv})")
     check(
-        "caps = weighted train 99.9th percentile, nothing above them",
+        "capped values respect saved limits and capped training quantiles agree",
         not bad_caps,
         ", ".join(bad_caps),
     )
@@ -412,7 +420,8 @@ def main(argv=None) -> int:
     rare = list(art["feature_groups"]["flag"]) + [
         f for f in ("sg_paths_48h", "cycle3_48h") if f in X
     ]
-    for f in rare:  # rare cases (reverse pair, cycles, pass-through ...) always covered
+    # Add examples of active signals when available, then remove repeat picks.
+    for f in rare:
         on = np.flatnonzero(X[f].to_numpy() >= 1)
         picks.append(rng.choice(on, min(args.per_flag, len(on)), replace=False))
     pick = np.unique(np.concatenate(picks))
@@ -422,6 +431,8 @@ def main(argv=None) -> int:
 
     rcv_fx = raw["Receiving Currency"].astype(str).map(fx).to_numpy(dtype=float)
     USD_IN = raw["Amount Received"].to_numpy() / rcv_fx
+    # Index the history by sender and receiver. Keep self-transfers separate
+    # because they are used for conversion matching.
     nsi = np.flatnonzero(in_hist & ~is_self)
     by_f = nsi[np.argsort(AF[nsi], kind="stable")]
     by_t = nsi[np.argsort(AT[nsi], kind="stable")]
@@ -472,6 +483,8 @@ def main(argv=None) -> int:
         if last_in is not None and last_in >= t - S["passthrough_h"] * one_h:
             ins = USD_IN[prev_in[T[prev_in] == last_in]]
             pt = int(np.any(np.abs(usd / ins - 1) <= S["passthrough_tol"]))
+        # The conversion flag matches a compatible record in the same minute.
+        # The dataset cannot establish the order of the two operations.
         sv = rows(self_f, key_s, A)
         sv = sv[(T[sv] == t) & (PC[sv] != RC[sv]) & (RC[sv] == pay_cur)]
         conv = int(np.any(np.abs(AR[sv] - paid) <= S["conversion_rel_tol"] * max(abs(paid), 1e-12)))
@@ -530,6 +543,7 @@ def main(argv=None) -> int:
             "etype_from": cat("etype_from", r["Entity Type_from"]),
             "etype_to": cat("etype_to", r["Entity Type_to"]),
         }
+        # Compare with the exported features after applying the saved caps.
         for f in exp:
             if f in cap:
                 exp[f] = min(exp[f], cap[f])

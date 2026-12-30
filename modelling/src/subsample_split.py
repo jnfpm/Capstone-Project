@@ -1,4 +1,20 @@
-"""Sample HI-Small accounts and optionally split their transactions.
+"""Reduce HI-Small to about 750,000 transfers while preserving account histories.
+
+Sampling individual transfers could leave gaps in an account's activity.
+Instead, this script selects accounts called seeds and keeps every transfer
+they sent or received from 1 to 10 September 2022. It also keeps every transfer
+labelled as laundering in that window. Other accounts may appear only as
+counterparties, so their histories can be incomplete.
+
+Keeping all positives makes laundering more common in the sample. Each row
+therefore carries a weight that estimates how many transfers it represents.
+Selection uses labels from the entire window, so later activity can influence
+which account histories enter training.
+
+The default mode exports the sample without splitting it. The time mode tests
+performance on later dates. The group mode tests performance across groups
+of linked schemes. Both use the same transfers but assign them differently
+to training, validation and test sets for preprocessing.
 
 Input
     modelling/data/processed/hi_small_joined.parquet from join_sql.py.
@@ -13,10 +29,6 @@ Run from the repository root
     uv run --locked python modelling/src/subsample_split.py
     uv run --locked python modelling/src/subsample_split.py time
     uv run --locked python modelling/src/subsample_split.py group
-
-Use time for the primary evaluation and group for the robustness check.
-With the same input and sampling settings, all modes use the same sample.
-Compare the row fingerprints in report.txt to check reproducibility.
 """
 
 import sys
@@ -37,30 +49,30 @@ SPLIT_MODE = sys.argv[1] if len(sys.argv) > 1 else "sample"
 if SPLIT_MODE not in ("sample", "time", "group"):
     raise SystemExit(f"mode must be 'sample', 'time' or 'group', not {SPLIT_MODE!r}")
 
-ROOT = next(
-    p for p in Path(__file__).resolve().parents if (p / "src" / "eda_utils.py").is_file()
-)  # Locate modelling/ independently of the working directory.
+# Input and output paths
+ROOT = Path(__file__).resolve().parents[1]
 JOINED = ROOT / "data" / "processed" / "hi_small_joined.parquet"
 OUT = ROOT / "data" / "processed" / "sample" / SPLIT_MODE  # separate folder per mode
 
-TARGET_ROWS = 750_000  # the script finds the Q that gives this many rows.
-# Set to None to use the fixed Q below instead.
+# Account sampling targets an approximate row count because each draw selects a history.
+TARGET_ROWS = 750_000
 Q = 0.03  # share of clean accounts drawn (used only if TARGET_ROWS is None)
 Q_MIN = 0.01  # below this, weighted metrics get too noisy
 Q_OPTIONS = [0.0, 0.01, 0.02, 0.03, 0.05, 0.10]
-SEED = "capstone-2026"  # change -> a different but equally valid draw
+SEED = "capstone-2026"  # Fixed across modes to reproduce the same account draw.
 HUB_MIN_CPTY = 500  # accounts with this many counterparties are hubs
 
-DATA_END = "2022-09-11"  # 11-18 Sept residue dropped in both modes
+# Exclusive date boundaries for the observation window and temporal splits
+DATA_END = "2022-09-11"
 
 TRAIN_END = "2022-09-07"  # time mode only: train = 1-6 Sept
-VAL_END = "2022-09-08"  # time mode only: val = 7 Sept, test = 8-10 Sept. Val is small (323 positives): small hyperparameter search + threshold choice only; score test once.
+VAL_END = "2022-09-08"  # Validation covers 7 September, testing covers 8-10 September.
 
 GROUP_FRACTIONS = (0.70, 0.15, 0.15)  # group mode: train / val / test
 
 WRITE_CSV = True
 
-# Unique sort key for every output: identical row order on every machine.
+# Break timestamp ties consistently when exporting transactions.
 ORDER_KEY = (
     '"Timestamp", acct_from, acct_to, "Amount Paid", "Amount Received", '
     '"Payment Format", "Payment Currency", "Receiving Currency"'
@@ -68,8 +80,11 @@ ORDER_KEY = (
 
 
 def unif(expr):
-    """SQL: reproducible uniform draw in [0, 1) from MD5 of expr.
-    MD5 is a fixed standard, so the draw is identical on every DuckDB version."""
+    """Map a seeded identifier to a repeatable draw in [0, 1).
+
+    The first 12 hexadecimal digits give a 48-bit integer. Dividing by 2**48
+    gives the same draw for that identifier regardless of input row order.
+    """
     return f"(CAST(('0x' || substr(md5({expr}), 1, 12)) AS UBIGINT) / 281474976710656.0)"
 
 
@@ -93,13 +108,19 @@ def step(msg):
 
 
 con = duckdb.connect()
-q1 = lambda sql: con.execute(sql).fetchone()[0]
+
+
+def scalar(sql):
+    """Return the single value produced by an aggregate query."""
+    return con.execute(sql).fetchone()[0]
+
 
 # ==============================================================================
 # 1. Observation window and truncated schemes
 # ==============================================================================
-# Background transactions stop on 10 September. Later rows only capture ongoing
-# schemes, so including them would distort prevalence.
+# Regular background activity stops on 10 September. The remaining days
+# contain a high proportion of laundering transfers from ongoing schemes.
+# Including those days would change the estimated prevalence.
 step("reading joined file, dropping 11-18 Sept residue...")
 # Schemes still running after 10 Sept lose their later transfers to the residue
 # cut. They stay in the data (truncated) and are flagged, because the agent's case
@@ -117,10 +138,10 @@ con.execute(f"""
     FROM '{JOINED.as_posix()}'
     WHERE "Timestamp" < TIMESTAMP '{DATA_END}'
 """)
-n_all = q1(f"SELECT COUNT(*) FROM '{JOINED.as_posix()}'")
-pos_all = q1(f"""SELECT SUM("Is Laundering") FROM '{JOINED.as_posix()}'""")
-n_base = q1("SELECT COUNT(*) FROM base")
-pos_base = q1('SELECT SUM("Is Laundering") FROM base')
+n_all = scalar(f"SELECT COUNT(*) FROM '{JOINED.as_posix()}'")
+pos_all = scalar(f"""SELECT SUM("Is Laundering") FROM '{JOINED.as_posix()}'""")
+n_base = scalar("SELECT COUNT(*) FROM base")
+pos_base = scalar('SELECT SUM("Is Laundering") FROM base')
 say(f"   joined file: {n_all:,} rows, {pos_all:,} positives")
 say(
     f"   after residue drop: {n_base:,} rows, {pos_base:,} positives "
@@ -136,6 +157,9 @@ say(
 # can dominate the sample. Counterparties may have only partial histories.
 # Account key is bank + account number: 8 account numbers exist at two banks.
 step("profiling accounts...")
+# Count activity from both perspectives. A transfer from A to B contributes
+# B to A's counterparties and A to B's. Repeated transfers count only once
+# when determining how many distinct counterparties each account has.
 con.execute("""
     CREATE TABLE ends AS
     SELECT acct_from AS acct, acct_to   AS cpty, "Is Laundering" AS lau FROM base
@@ -157,15 +181,15 @@ con.execute(f"""
 """)
 con.execute("DROP TABLE ends")
 
-n_acct = q1("SELECT COUNT(*) FROM acct")
-n_hub = q1("SELECT COUNT(*) FROM acct WHERE is_hub")
-n_lau = q1("SELECT COUNT(*) FROM acct WHERE touches_laundering = 1 AND NOT is_hub")
-n_lau_hub = q1("SELECT COUNT(*) FROM acct WHERE touches_laundering = 1 AND is_hub")
-hub_rows = q1("SELECT SUM(appearances) FROM acct WHERE is_hub")
+n_acct = scalar("SELECT COUNT(*) FROM acct")
+n_hub = scalar("SELECT COUNT(*) FROM acct WHERE is_hub")
+n_lau = scalar("SELECT COUNT(*) FROM acct WHERE touches_laundering = 1 AND NOT is_hub")
+n_lau_hub = scalar("SELECT COUNT(*) FROM acct WHERE touches_laundering = 1 AND is_hub")
+hub_rows = scalar("SELECT SUM(appearances) FROM acct WHERE is_hub")
 say(f"   accounts: {n_acct:,}")
 say(
     f"   hubs (>= {HUB_MIN_CPTY} counterparties): {n_hub:,}, "
-    f"{hub_rows:,} row-appearances  (EDA: 55 hubs at Oasis Thrift)"
+    f"{hub_rows:,} row-appearances"
 )
 say(
     f"   laundering accounts kept as seeds: {n_lau:,} "
@@ -192,7 +216,7 @@ con.execute("""
     JOIN acct f ON b.acct_from = f.acct
     JOIN acct t ON b.acct_to   = t.acct
 """)
-assert q1("SELECT COUNT(*) FROM rows") == n_base, "account profile join changed row count"
+assert scalar("SELECT COUNT(*) FROM rows") == n_base, "account profile join changed row count"
 con.execute("DROP TABLE base")
 
 
@@ -208,6 +232,8 @@ def size_at(q):
 
 
 base_rate = pos_base / n_base
+# At Q = 0 the sample already includes all positive transfers and the full
+# histories of non-hub accounts involved in them. This sets the minimum size.
 floor_rows = size_at(0.0)[0]
 
 if TARGET_ROWS is not None:
@@ -217,8 +243,10 @@ if TARGET_ROWS is not None:
             f"TARGET_ROWS = {TARGET_ROWS:,} is at or below the floor of {floor_rows:,} rows "
             "(the full histories of the laundering accounts alone). Raise TARGET_ROWS."
         )
+    # Each account keeps its draw as Q changes. Increasing Q can only add
+    # accounts, so binary search can narrow the range around the target.
     lo, hi = 0.0, 1.0
-    for _ in range(25):  # rows grow with Q, so bisect
+    for _ in range(25):
         mid = (lo + hi) / 2
         if size_at(mid)[0] < TARGET_ROWS:
             lo = mid
@@ -259,6 +287,9 @@ step(f"building sample at Q = {Q} ...")
 in_f, in_t = in_side("f", Q), in_side("t", Q)
 p_f, p_t = p_side("f", Q), p_side("t", Q)
 
+# For two different accounts, a negative transfer is missed only if neither
+# account is selected. Subtract that probability from one to get incl_prob.
+# A transfer with incl_prob = 0.1 represents ten transfers in weighted totals.
 con.execute(f"""
     CREATE TABLE sample AS
     SELECT
@@ -274,12 +305,12 @@ con.execute(f"""
 con.execute("ALTER TABLE sample ADD COLUMN weight DOUBLE")
 con.execute("UPDATE sample SET weight = 1.0 / incl_prob")
 
-unreachable = q1("""SELECT COUNT(*) FROM rows
+unreachable = scalar("""SELECT COUNT(*) FROM rows
                      WHERE hub_f AND hub_t AND "Is Laundering" = 0""")
-n_s = q1("SELECT COUNT(*) FROM sample")
-pos_s = q1('SELECT SUM("Is Laundering") FROM sample')
-w_rows = q1("SELECT SUM(weight) FROM sample")
-w_rate = q1('SELECT SUM(weight * "Is Laundering") / SUM(weight) FROM sample')
+n_s = scalar("SELECT COUNT(*) FROM sample")
+pos_s = scalar('SELECT SUM("Is Laundering") FROM sample')
+w_rows = scalar("SELECT SUM(weight) FROM sample")
+w_rate = scalar('SELECT SUM(weight * "Is Laundering") / SUM(weight) FROM sample')
 step(f"sample: {n_s:,} rows, {pos_s:,} positives")
 con.execute("DROP TABLE rows")
 
@@ -300,6 +331,9 @@ if SPLIT_MODE == "sample":
     con.execute("DROP TABLE sample")
 
 elif SPLIT_MODE == "time":
+    # A scheme running from 6 to 8 September belongs entirely to test.
+    # This keeps its early transfers out of training while preserving their
+    # actual timestamps for later checks against the evaluation window.
     step("time split, schemes kept whole...")
     con.execute("""
         CREATE TABLE scheme_end AS
@@ -323,16 +357,16 @@ elif SPLIT_MODE == "time":
         ORDER BY {ORDER_KEY}
     """)
     con.execute("DROP TABLE sample")
-    moved = q1('SELECT COUNT(DISTINCT "Attempt ID") FROM split WHERE scheme_moved')
-    moved_rows = q1(f"""SELECT COUNT(*) FROM split WHERE scheme_moved
+    moved = scalar('SELECT COUNT(DISTINCT "Attempt ID") FROM split WHERE scheme_moved')
+    moved_rows = scalar(f"""SELECT COUNT(*) FROM split WHERE scheme_moved
                         AND split <> {SPLIT_OF.format(c='"Timestamp"')}""")
 
 elif SPLIT_MODE == "group":
-    step("group split: scheme clusters and accounts kept whole...")
+    step("group split: assigning scheme clusters and owner groups...")
 
-    # (a) Scheme clusters. Schemes sharing an account (100 accounts are in several
-    #     schemes) are merged, so no laundering account straddles two splits via
-    #     its schemes. Union-find over scheme <-> account links.
+    # Union-find connects each scheme to its participating accounts. If two
+    # schemes share an account, they end up in the same cluster. This also
+    # holds for indirect links through a third scheme.
     links = con.execute("""
         SELECT DISTINCT CAST("Attempt ID" AS BIGINT), acct_from, acct_to
         FROM sample WHERE "Attempt ID" IS NOT NULL
@@ -360,7 +394,7 @@ elif SPLIT_MODE == "group":
         union(node, a_f)
         union(node, a_t)
 
-    # Arrow tables, not pandas: every DuckDB version can read them.
+    # Register both lookups so SQL can find a cluster by account or scheme ID.
     accts = sorted(k for k in parent if not k.startswith("scheme:"))
     atts = sorted(int(k.split(":")[1]) for k in parent if k.startswith("scheme:"))
     acct_cluster = pa.table({"acct": accts, "grp": ["cluster:" + find(k) for k in accts]})
@@ -374,10 +408,9 @@ elif SPLIT_MODE == "group":
     con.register("att_cluster", att_cluster)
     n_clusters = len(set(att_cluster.column("grp").to_pylist()))
 
-    # (b) Each row gets ONE owner group:
-    #       scheme row          -> its scheme cluster
-    #       otherwise           -> receiver only when it is the sole seed, else sender
-    #       owner in a cluster  -> that cluster, else the owner account itself
+    # Each transfer needs one group for splitting. A known scheme takes priority.
+    # Otherwise the sender owns the row unless the receiver is the only seed.
+    # The owner inherits its scheme cluster if it belongs to one.
     con.execute("""
         CREATE TABLE owned AS
         SELECT s.*,
@@ -392,10 +425,9 @@ elif SPLIT_MODE == "group":
     """)
     con.execute("DROP TABLE sample")
 
-    # (c) Assign groups to splits.
-    #     Groups holding laundering: ordered by a reproducible random number and cut
-    #     by cumulative POSITIVES, so each split gets ~70/15/15 of the positives.
-    #     Clean groups: by the same random number, cut 70/15/15.
+    # Groups vary in size. Allocate groups containing positives by cumulative
+    # positive count to approximate the target proportions without splitting
+    # a group. Assign the remaining groups directly by their seeded draws.
     f_tr, f_va, _ = GROUP_FRACTIONS
     con.execute(f"""
         CREATE TABLE grp_split AS
@@ -426,24 +458,22 @@ elif SPLIT_MODE == "group":
     """)
     con.execute("DROP TABLE owned")
 
-    # Leak report: an account owns all its rows in one split by construction, but it
-    # can still APPEAR (as the non-owner side) in another split's rows.
-    acct_multi = q1("""
+    # An account can appear as a counterparty outside its own group. Measure
+    # this overlap separately from overlap among known scheme participants.
+    acct_multi = scalar("""
         SELECT COUNT(*) FROM (
             SELECT a, COUNT(DISTINCT split) AS k FROM (
                 SELECT acct_from AS a, split FROM split WHERE seed_from = 1
                 UNION ALL SELECT acct_to, split FROM split WHERE seed_to = 1)
             GROUP BY a) WHERE k > 1
     """)
-    lau_acct_multi = q1("""
+    lau_acct_multi = scalar("""
         SELECT COUNT(*) FROM (
             SELECT a, COUNT(DISTINCT split) AS k FROM (
                 SELECT acct_from AS a, split FROM split WHERE "Attempt ID" IS NOT NULL
                 UNION ALL SELECT acct_to, split FROM split WHERE "Attempt ID" IS NOT NULL)
             GROUP BY a) WHERE k > 1
     """)
-else:
-    raise ValueError(f"SPLIT_MODE must be 'time' or 'group', not {SPLIT_MODE!r}")
 
 # ==============================================================================
 # 6. Report
@@ -451,8 +481,7 @@ else:
 # Interpret the results with three limitations in mind.
 # - Seed selection uses labels across the full window. Future positives can
 #   influence which account histories enter training, even with a time split.
-# - Large weights on rare sampled rows can increase precision variance. Resample
-#   sender accounts when estimating uncertainty to preserve within-account dependence.
+# - Large weights on rare sampled rows can increase precision variance.
 # - Ten synthetic days cannot establish robustness to long-term distribution drift.
 say("")
 say("================ SAMPLE REPORT ================")
@@ -467,7 +496,7 @@ say(f"WEIGHTED rate: {100 * w_rate:.4f}%   (should be close to {100 * base_rate:
 say(f"weighted row total: {w_rows:,.0f}   (should be close to {n_base - unreachable:,})")
 say(
     f"clean hub-to-hub rows that can never be sampled: {unreachable:,} "
-    f"({100 * unreachable / n_base:.2f}% of data) - state this in the report"
+    f"({100 * unreachable / n_base:.2f}% of data)"
 )
 say("")
 say(f"mode: {SPLIT_MODE}")
@@ -512,7 +541,7 @@ for sp in SPLITS:
         f"{100 * r[2]:>8.4f} {r[3]:>7,} {r[4]:>7,}"
     )
 
-# scheme integrity: every scheme whole, in exactly one split
+# Count how many schemes have all their retained transfers in one split.
 sch = con.execute("""
     SELECT COUNT(*) AS n,
            SUM(CASE WHEN n_split = 1 THEN 1 ELSE 0 END) AS one_split
@@ -520,9 +549,9 @@ sch = con.execute("""
           FROM split WHERE "Attempt ID" IS NOT NULL GROUP BY 1)
 """).fetchone()
 say("")
-n_trunc = q1('SELECT COUNT(DISTINCT "Attempt ID") FROM split WHERE scheme_truncated')
+n_trunc = scalar('SELECT COUNT(DISTINCT "Attempt ID") FROM split WHERE scheme_truncated')
 n_gone = (
-    q1(f"""SELECT COUNT(DISTINCT "Attempt ID") FROM '{JOINED.as_posix()}'
+    scalar(f"""SELECT COUNT(DISTINCT "Attempt ID") FROM '{JOINED.as_posix()}'
                 WHERE "Attempt ID" IS NOT NULL""")
     - sch[0]
 )
@@ -533,12 +562,12 @@ say(
 )
 say(f"schemes entirely inside one split: {sch[1]} of {sch[0]}")
 
-n_seed_acct = q1("""
+n_seed_acct = scalar("""
     SELECT COUNT(DISTINCT a) FROM (
         SELECT acct_from AS a FROM split WHERE seed_from = 1
         UNION SELECT acct_to FROM split WHERE seed_to = 1)
 """)
-n_any_acct = q1("""
+n_any_acct = scalar("""
     SELECT COUNT(DISTINCT a) FROM (
         SELECT acct_from AS a FROM split UNION SELECT acct_to FROM split)
 """)
@@ -548,24 +577,23 @@ say(
 )
 
 say("")
-say("KNOWN LIMITATIONS (copy into the report)")
+say("KNOWN LIMITATIONS")
 say("* Seed selection used labels from the whole 1-10 Sept window, so train and test")
-say("  are not fully independent in construction. The model never sees those labels;")
-say("  the weights correct the marginal distribution but not this dependence.")
+say("  are not fully independent in construction. Weighting adjusts for unequal")
+say("  inclusion probabilities but cannot remove this dependence.")
 say(
     f"* Weighted precision is high-variance: each sampled clean row stands for up to "
     f"{1 / Q:,.0f} real rows,"
 )
-say("  each positive for one. Bootstrap CIs over ACCOUNTS, not rows, when modelling.")
+say("  each positive for one. Transfers involving the same account can be correlated.")
 if SPLIT_MODE == "time":
-    say("* 10 days of synthetic data, no concept drift: this is a structural out-of-time")
-    say("  holdout, not evidence of robustness to drift.")
+    say("* Ten synthetic days cannot establish robustness to long-term changes.")
     say("* Schemes crossing a boundary go whole to the later split, so some test rows are")
-    say("  dated before 8 Sept. Point-in-time features keep this leak-free.")
+    say("  dated before 8 Sept. Split membership alone does not determine the date.")
 
-# Fingerprint: the same value on any machine means the same rows. Built from
-# integers and strings only (no float-to-text formatting, which varies by version).
-fingerprint = q1(f"""
+# Compare timestamps, endpoints, rounded amounts and payment formats across runs.
+# This fingerprint does not cover labels, weights or split assignments.
+fingerprint = scalar(f"""
     SELECT md5(string_agg(
         CAST(epoch("Timestamp") AS BIGINT) || '|' || acct_from || '|' || acct_to || '|' ||
         CAST(round("Amount Paid" * 10000) AS BIGINT) || '|' || "Payment Format",
@@ -574,7 +602,7 @@ fingerprint = q1(f"""
 """)
 say("")
 say(f"duckdb version: {duckdb.__version__}")
-say(f"SAMPLE FINGERPRINT: {fingerprint}   (identical on every machine = identical rows)")
+say(f"SAMPLE FINGERPRINT: {fingerprint}   (selected transaction fields only)")
 
 assert pos_s == pos_base, "positives lost - should be impossible by construction"
 assert sch[1] == sch[0], "a scheme is split across train/val/test"
@@ -587,8 +615,8 @@ assert sch[1] == sch[0], "a scheme is split across train/val/test"
 # assessing complete reconstruction. Keep Attempt ID and Pattern Type for grouping
 # and evaluation only, as their presence can reveal the target.
 step("saving...")
-# Drop split-construction helpers from the outputs. `scheme_moved` (time mode) is
-# kept: it marks scheme rows dated earlier than the split they were placed in.
+# In time mode, scheme_moved marks every row of a scheme spanning a boundary.
+# Only rows whose own date belongs to an earlier split count towards moved_rows.
 drop_cols = "split" + (", grp" if SPLIT_MODE == "group" else "")
 for sp in SPLITS:
     name = "sample" if sp == "all" else sp
@@ -596,9 +624,7 @@ for sp in SPLITS:
     pq = OUT / f"{name}.parquet"
     con.execute(f"""COPY ({sel}) TO '{pq.as_posix()}' (FORMAT PARQUET)""")
     if WRITE_CSV:
-        # Written by pandas, not DuckDB: DuckDB's CSV quoting changes between
-        # versions. These settings give a byte-identical CSV on any machine
-        # (Windows included - the line ending is fixed to \n).
+        # Use consistent date, missing-value and line-ending formats across platforms.
         pd.read_parquet(pq, dtype_backend="numpy_nullable").to_csv(
             OUT / f"{name}.csv",
             index=False,
@@ -607,6 +633,8 @@ for sp in SPLITS:
             date_format="%Y-%m-%d %H:%M:%S",
         )
 
+# full_history records which accounts were selected as seeds. Only those
+# accounts are guaranteed complete coverage within the retained window.
 con.execute(f"""
     COPY (
         SELECT a.acct, a.appearances, a.n_cpty, a.touches_laundering, a.is_hub,
