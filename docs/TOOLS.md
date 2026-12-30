@@ -1,8 +1,17 @@
-# CLEAR Assistant Tools
+# CLEAR Tools
 
-The chat assistant can call the following application tools. Tool arguments are
-validated before the tool runs, and a tool failure is returned to the assistant
-as an error result.
+Three agents call tools, and each one has its own list. The model chooses which tool to call
+and when; the code only runs it. Tool arguments are validated before the tool runs, and a
+tool failure is returned to the agent as an error result it can act on, never as a crash.
+
+| Agent | Tools | Changes data? |
+|---|---|---|
+| [Assistant](#list_alerts) (the chat) | `list_alerts`, `get_alert_details`, `review_alert`, `get_review`, `search_regulations`, `list_my_decisions`, `record_analyst_decision` | Only `record_analyst_decision` saves a decision, and it asks before replacing one. `review_alert` saves a completed review |
+| [Prosecution and Defense](#investigation-tools) | `get_alert_details`, `get_transaction_history`, `get_model_explanation`, `get_regulations`, `get_extended_history`, `search_regulations` | No, read only |
+| [Mediator](#mediator-tools) | `compare_transactions`, `get_debate_point`, `get_evidence` | No, read only |
+
+The investigation tools have the same names as two assistant tools (`get_alert_details`,
+`search_regulations`) but are separate functions, in `clear/tools/investigation_tools.py`.
 
 Transactions, analyst decisions and completed reviews are read and written through the store
 (`clear/store.py`): MongoDB Atlas when `MONGODB_URI` is set, local files
@@ -105,10 +114,13 @@ and the mediator's assessment. A completed review is saved in the store.
   - If a complete review cannot be saved, it is still returned, with a
     `warning`: the model calls are not thrown away.
 - **External calls**
-  - A new review can make up to 24 model calls, in addition to the chat
-    request: up to 20, plus 4 if every debate turn and the mediator's answer
-    have to be asked again. The application asks the user to agree to the provider-data
-    notice before enabling chat. A saved review makes none.
+  - A new review can make up to 30 model calls, in addition to the chat
+    request: up to 26, plus 4 if every debate turn and the mediator's answer
+    have to be asked again. The 26 are: up to 6 for each side's investigation,
+    2 for each report (a draft and an edit), 3 debate turns, up to 6 for the
+    mediator's checks and 1 for its assessment. The application asks the user
+    to agree to the provider-data notice before enabling chat. A saved review
+    makes none.
 - **Saved reviews**
   - Saved in the store (`reviews` in MongoDB, or the local SQLite file), so
     they are shared by every tab and survive a restart. A saved review is never
@@ -118,7 +130,7 @@ and the mediator's assessment. A completed review is saved in the store.
   - The tool is not automatically retried. Inside the review, each debate turn
     and the mediator are asked once more if the answer is rejected or the call
     fails; the mediator's second attempt is told why its first answer was
-    rejected. The provider SDK retries temporary network errors itself. Repeating a failed or incomplete review makes new
+    rejected, and reuses the checks it made before the first one. The provider SDK retries temporary network errors itself. Repeating a failed or incomplete review makes new
     provider calls and incurs additional cost.
 
 ## `get_review`
@@ -227,9 +239,9 @@ states a decision; the agents never decide.
   - `status: "recorded"`, the saved `decision` (with a UTC `recorded_at` time
     and the `analyst` who made it) and the `previous_decision`, if any.
     Decisions saved before analysts were recorded have an empty `analyst`.
-  - `status: "confirmation_required"` and the `current_decision` when the
-    alert already has a decision and `confirm_change` is not `true`. Nothing
-    is saved; the assistant must ask the analyst before calling again.
+  - `status: "confirmation_required"`, the `current_decision` and a `message`
+    when the alert already has a decision and `confirm_change` is not `true`.
+    Nothing is saved; the assistant must ask the analyst before calling again.
 - **Storage**
   - With `MONGODB_URI` set, the `analyst_decisions` collection of the `clear`
     database in MongoDB Atlas, one document per decision, numbered by a counter
@@ -269,6 +281,37 @@ Each reviewer has five tool rounds and up to eight lookup attempts. Repeated
 successful queries reuse the private cache and consume an attempt. A conflicting
 evidence ID stops the review. The chat review result includes `cited_evidence`
 so the analyst can check additional sources even when the result is cached.
+
+## Mediator tools
+
+The mediator receives its own list, in `clear/tools/mediator_tools.py`. Before it
+writes the assessment, it checks the finished debate. The model chooses which
+tools to call and in what order, or calls none. It starts from the numbered
+prosecution findings, the evidence each one cites, a one-line record of the
+debate on each, and the references of the transfers in the case. All three
+tools only read the case already assembled for the debate. They never read the
+store and cannot add evidence. Evidence IDs use the same short labels (`E1`,
+`E2`…) as the assessment prompt.
+
+| Tool | Parameters | Result and limits |
+|---|---|---|
+| compare_transactions | references: 2–6 different transfer references, such as `transaction in-1-16e990e6`, or the alert's own reference | The transfers in time order with timestamp, amount paid and currency, `amount_usd`, sender, receiver and the evidence ID of each fact. Also the time between consecutive transfers, a `link` when the receiver of one transfer sent the next, and whether the payment currencies match. Different or missing currencies are marked "not directly comparable". Transfers without a readable timestamp are listed apart. |
+| get_debate_point | finding: one prosecution finding number | The claim and the evidence it cites, then the position, claim and evidence of each later turn (or no reply). Also whether the point stayed open after the rebuttal, had no final defense response, or was an objection the prosecution did not answer. These flags come from the same code that runs the debate. |
+| get_evidence | ids: 1–10 evidence IDs | The full source, reference and text of each, plus the IDs that do not exist. |
+
+Invalid arguments, unknown references and an exhausted budget return errors
+that the mediator can act on. It has five tool rounds and up to six lookups.
+Invalid arguments are rejected before a lookup is counted; an unknown transfer
+reference or evidence ID still uses one. The
+checks run once per review: when the assessment is rejected and asked again,
+the second attempt reuses them. The lookups made, and the full result of each
+transfer comparison, go into the assessment prompt as "Your checks before this
+step". The prompt marks them as not being evidence, so the assessment still
+cites the original evidence and the same validation applies. If the checks
+fail, the assessment goes ahead without them and the prompt says they stopped
+early. Offline tests and the offline probe pass a fake model and skip the
+checks, as they do for prosecution and defense. Each lookup is a tool span
+under `mediator investigation` in the Langfuse trace.
 
 ## Failures and retries
 

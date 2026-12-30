@@ -74,9 +74,14 @@ failed. Each
 attempt is its own step in the trace, with its number and, if rejected, the
 exact validation message.
 
-`run_mediated_debate()` adds one assessment call after a successful debate.
-The mediator receives all turns and both reports. It assesses every original
-Prosecution finding, including withdrawn and undiscussed points.
+`run_mediated_debate()` adds the mediator after a successful debate. The mediator first
+checks the debate with its own read-only tools (`tools/mediator_tools.py`): it chooses
+which transfers to put in time order and compare (`compare_transactions`), which debate
+points to reread (`get_debate_point`) and which evidence to read in full (`get_evidence`),
+up to 6 lookups. These checks run once, and a second attempt reuses them. Then one
+assessment call receives all turns, both reports and the checks, marked as not being
+evidence. It assesses every original Prosecution finding, including withdrawn and
+undiscussed points. See `docs/TOOLS.md`, "Mediator tools".
 
 The mediator uses only original case evidence to support factual statements.
 It weighs both positions without deciding by majority or forcing agreement.
@@ -119,7 +124,8 @@ more: validation run 3519372 v5 returned "x" and run 3271585 five sentences.
 
 The JSON schema and citation/target checks are in `contracts.py`; mediator
 instructions and prompt construction are in `prompts.py`; parsing and model
-generation are in `llm.py`; `agents/mediator.py` connects them to the debate result.
+generation are in `llm.py`; the checks are in `tools/mediator_tools.py`; `agents/mediator.py`
+runs the checks and connects them to the debate result.
 Offline mediator tests use simulated responses and make no provider calls.
 
 See [AGENT_PROJECT_STATUS.pdf](../docs/AGENT_PROJECT_STATUS.pdf) for the PDF snapshot
@@ -211,7 +217,7 @@ print(result.defense)
 ```
 
 The prepared-data service includes both debate rounds and the mediator assessment by
-default (up to 24 provider calls). Use `mediate=False` to request only the two
+default (up to 30 provider calls). Use `mediate=False` to request only the two
 independent reports:
 
 ```python
@@ -399,8 +405,9 @@ inputs. Expected answers stay outside the model prompts.
 - `llm.py`: provider calls, parsing and validation of both stages.
 - `agents/chat_agent.py`: conversation loop and tool calls.
 - `agents/prosecution.py` / `agents/defense.py`: independent reports and debate turns.
-- `agents/mediator.py`: evidence-based synthesis after the debate.
+- `agents/mediator.py`: checks the debate with its tools, then the evidence-based assessment.
 - `tools/chat_tools.py` and `tools/investigation_tools.py`: assistant actions and read-only evidence retrieval.
+- `tools/mediator_tools.py`: the mediator's read-only checks of the finished debate.
 - `orchestrator.py`: independent reviews on the same context.
 - `service.py`: prepared-data scoring and handoff to the agents.
 

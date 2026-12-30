@@ -30,6 +30,7 @@ from clear.contracts import (
 )
 from clear.llm import TextGenerator, generate_followup
 from clear.tools.investigation_tools import Investigation, combined_context
+from clear.tools.mediator_tools import MediatorInvestigation
 
 # Everything that can go wrong in a turn: the AI provider fails, the network fails, or the answer
 # breaks our rules (ValueError). We expect these, so they don't crash the review.
@@ -218,12 +219,15 @@ def run_mediated_debate(
     # On the second attempt, we tell the mediator why its first answer was rejected. When we just
     # asked again, it made the same mistake twice (test run 4208632 v2).
     rejected: list[str] = []
+    # The mediator checks the debate once. A second attempt reuses those checks.
+    investigation = MediatorInvestigation(context, debate)
 
     def mediate():
         note = rejected[-1] if rejected else None
         try:
             mediation = create_mediator_resolution(
-                context, debate, text_generator=text_generator, rejected=note
+                context, debate, text_generator=text_generator, rejected=note,
+                investigation=investigation,
             )
             validate_mediation(
                 mediation, debate.prosecution, debate.defense, debate.defense_reply,

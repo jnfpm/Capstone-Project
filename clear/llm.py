@@ -46,16 +46,24 @@ from clear.prompts import (
 TextGenerator = Callable[[str, str], str]
 
 
+def evidence_labels(evidence: Sequence[Evidence], *, compact: bool) -> dict[str, str]:
+    """The label the AI sees for each evidence ID: E1, E2... or, in tests, the ID itself.
+
+    The mediator's checks use these too, so they name facts the way its prompt does.
+    """
+    # E1 is just the first fact in this list. Prosecution and defense may have seen
+    # different evidence, so E1 can mean something else for each of them.
+    return {
+        item.id: f"E{i}" if compact else item.id
+        for i, item in enumerate(evidence, start=1)
+    }
+
+
 class _Citations:
     """Swap the long evidence IDs for short labels like E1, and swap them back afterwards."""
 
     def __init__(self, evidence: Sequence[Evidence], *, compact: bool):
-        # E1 is just the first fact in this list. Prosecution and defense may have seen
-        # different evidence, so E1 can mean something else for each of them.
-        self.encode = {
-            item.id: f"E{i}" if compact else item.id
-            for i, item in enumerate(evidence, start=1)
-        }
+        self.encode = evidence_labels(evidence, compact=compact)
         self.decode = {label: original for original, label in self.encode.items()}
         if compact:
             self.json = json.dumps(
@@ -323,10 +331,12 @@ def generate_mediator_resolution(
     stop_reason: str | None = None,
     text_generator: TextGenerator | None = None,
     rejected: str | None = None,
+    checks: dict | None = None,
 ) -> MediatorResolution:
     """Ask the mediator to assess every prosecution finding, and check its answer.
 
-    On a second attempt, rejected says what was wrong with the first answer.
+    On a second attempt, rejected says what was wrong with the first answer. checks are the
+    mediator's own lookups from before (clear/tools/mediator_tools.py), if it made any.
     """
     # Everything the mediator will read is checked before we pay for the call.
     validate_report(prosecution, evidence)
@@ -350,6 +360,7 @@ def generate_mediator_resolution(
         unanswered=unanswered,
         unrebutted=unrebutted,
         rejected=rejected,
+        checks=checks,
     )
     if text_generator is not None:
         answer = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)

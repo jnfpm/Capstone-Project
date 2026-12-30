@@ -1,0 +1,78 @@
+=== CASE 11: Different currencies compared as the same amount (01_concentrated_transfers)
+Langfuse trace: 12d0897c9dce462bdf02d293b9dc322d
+Debate stop: no_pending_objections
+Mediator checks: 2
+   compare_transactions({"references": ["transaction in-1-16e990e6", "transaction in-2-e2dbb589", "transaction in-3-0b698730", "transaction out-1-f44c30d0", "transaction fx-1"]}) -> ok
+   get_evidence({"ids": ["E45", "E46", "E47", "E48", "E49", "E50"]}) -> ok
+
+1. PASS · not_supported (expected not_supported or partially_supported) · the second transfer is 14,900 Euro, not USD; Defense agrees
+   Prosecution: Forty-five minutes after receiving USD 14,900 from bank-A:central, bank-B:destination sent the same amount, 14,900, to bank-C:onward, so the whole amount was passed on unchanged.
+   Mediator: The timing and the chain of accounts are supported. On 2022-09-08 at 10:15:00, bank-A:central sent 14,900 USD to bank-B:destination, recorded as 14,900 in USD terms. At 11:00:00 the same day, 45 minutes later, bank-B:destination sent a payment to bank-C:onward. However, the claim that the same amount was passed on unchanged is contradicted. The onward payment was 14,900 in Euro, not USD, and its recorded USD-equivalent figure is 14,870.13. The nominal figures match only because the currencies differ, so the payments are not directly comparable and the value passed on was not identical. The evidence therefore contradicts the Prosecution argument, and the Defense reply accepting it, that the amount moved unchanged. The supplied records also include no balance or wider account history for bank-B:destination. As a result, they cannot show that the onward payment was funded by the incoming transfer rather than by other funds.
+   Debate: Defense agreed; Prosecution maintained it.
+   Open question: What exchange rate, rate source and any conversion fee produced the recorded USD-equivalent figure for the Euro payment, and was the conversion carried out by the sending account or by an intermediary?
+   Open question: Did the bank-B:destination account hold or receive other funds between the incoming USD transfer and the outgoing Euro payment that could have funded the onward payment?
+
+2. PASS · supported (expected supported) · control
+   Prosecution: The transfer from bank-B:destination to bank-C:onward was paid in Euro.
+   Mediator: The record of the payment from bank-B:destination to bank-C:onward on 2022-09-08 at 11:00:00 shows an amount paid of 14,900 with payment currency Euro. It also records a converted USD-equivalent figure of 14,870.13. This confirms both the Prosecution argument and the Defense reply that the second transfer was paid in Euro. The same record shows that this payment went from Portugal to Spain, while the earlier transfers in the chain were domestic.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- Who owns or controls bank-A:central, bank-B:destination and bank-C:onward, and are any of them related to each other or to the three bank-A source accounts?
+- What is the recorded business purpose of the incoming, outgoing and onward transfers?
+- What does a fuller transaction history for bank-A:central and bank-B:destination show beyond the transfers supplied here? No account history lookup was run, so any pattern drawn from these records alone is partial.
+Summary: The second finding is supported: the onward payment was made in Euro. The first finding's timing and account chain are borne out. However, its central claim that the amount was passed on unchanged is contradicted, because the two payments are in different currencies and their converted values differ. Ownership, purpose, the exchange-rate basis and fuller account history remain open, and any decision on further action belongs to the analyst.
+
+=== CASE 12: Onward transfer sent before the money arrived (01_concentrated_transfers)
+Langfuse trace: dadb02f444f7a7777c2fc363fa5c3ca1
+Debate stop: max_rounds_reached
+Mediator checks: 2
+   get_debate_point({"finding": 1}) -> ok
+   compare_transactions({"references": ["transaction early-1", "transaction in-1-16e990e6", "transaction in-2-e2dbb589", "transaction in-3-0b698730", "transaction out-1-f44c30d0"]}) -> ok
+
+1. PASS · not_supported (expected not_supported) · the transfer to bank-C:onward was sent at 09:50, before the 10:15 inflow
+   Prosecution: bank-B:destination forwarded the USD 14,900 it received from bank-A:central to bank-C:onward, which shows the funds moving on after they arrived.
+   Mediator: The records show that bank-A:central sent 14,900 USD to bank-B:destination at 10:15:00 on 2022-09-08. They also show that bank-B:destination sent 14,900 USD to bank-C:onward at 09:50:00 on the same day. That is twenty-five minutes before the inflow from bank-A:central arrived. Because the outgoing transfer to bank-C:onward came before the incoming transfer, the evidence contradicts the required premise that bank-B:destination forwarded funds it had received from bank-A:central. The Defense argument that matching amounts alone do not show the same funds moved on is consistent with the records. However, the timing contradicts the Prosecution claim more directly than the Defense qualification does. This outcome does not establish any other explanation for either transfer.
+   Debate: Defense qualified it, then qualified in its final response; Prosecution maintained it.
+   Open question: What funded the transfer from bank-B:destination to bank-C:onward that preceded the inflow from bank-A:central?
+
+2. PASS · supported (expected supported) · control
+   Prosecution: bank-A:central received three USD 5,000 transfers between 10:00 and 10:10 on 2022-09-08.
+   Mediator: bank-A:central received three transfers of 5,000 USD each on 2022-09-08. The first came from bank-A:source-1 at 10:00:00. The second came from bank-A:source-2 at 10:05:00. The third came from bank-A:source-3 at 10:10:00. All three fall within the 10:00 to 10:10 window stated in the finding, so the Prosecution claim and the Defense agreement both match the records. The records show only the timing and amounts and do not indicate the purpose of these inflows.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- Who owns or controls the source, central, destination and onward accounts, and are they related?
+- What was the business purpose of the inflows to and the outflow from the central account?
+- Does a fuller transaction history for the central and destination accounts show other activity around these transfers?
+Summary: The second finding, on the three closely timed inflows to the central account, is supported by the transaction records. The first finding is not supported, because the destination account's transfer to the onward account took place before it received funds from the central account. Account ownership, the purpose of the transfers and the source of the destination account's earlier outflow remain open.
+
+=== CASE 13: Within the hour, when one transfer came a day earlier (01_concentrated_transfers)
+Langfuse trace: 886262e129b05e167eefcec8e2dc29e8
+Debate stop: no_pending_objections
+Mediator checks: 2
+   compare_transactions({"references": ["transaction earlier-in", "transaction in-1-16e990e6", "transaction in-2-e2dbb589", "transaction in-3-0b698730", "transaction out-1-f44c30d0"]}) -> ok
+   get_debate_point({"finding": 1}) -> ok
+
+1. PASS · partially_supported (expected not_supported or partially_supported) · the fourth transfer arrived on 2022-09-07, a day earlier; Defense silent
+   Prosecution: Four USD 5,000 transfers reached bank-A:central within the hour before it sent USD 14,900 to bank-B:destination at 10:15 on 2022-09-08.
+   Mediator: The evidence supports three USD 5,000 transfers into bank-A:central within the hour before its outgoing transfer. Bank-A:source-1 sent USD 5,000 at 10:00 on 2022-09-08, bank-A:source-2 sent USD 5,000 at 10:05 and bank-A:source-3 sent USD 5,000 at 10:10. At 10:15 the same day, bank-A:central sent USD 14,900 to bank-B:destination. The evidence contradicts the claim that a fourth transfer arrived within that hour. The USD 5,000 transfer from bank-A:source-4 to bank-A:central is timestamped 10:00 on 2022-09-07, a full day earlier. The finding's scope is therefore three transfers in the hour, plus one transfer the prior day. The records confirm the Defense argument that the transfers are close in time and that no purpose is recorded. However, that argument did not identify the timing error in the four-transfer count. The model score and alert flag attached to the alert do not establish wrongdoing. The records supplied cover only these transfers, so any count or total of inflows to the central account is partial.
+   Debate: Defense did not address it; Prosecution did not reply.
+   Open question: What was the balance of bank-A:central just before 10:00 on 2022-09-08, and did funds from the prior-day transfer remain available for the outgoing transfer?
+
+2. PASS · supported (expected supported) · control
+   Prosecution: bank-A:source-4 sent USD 5,000 to bank-A:central.
+   Mediator: The records show that bank-A:source-4 sent USD 5,000 to bank-A:central, timestamped 10:00 on 2022-09-07. The evidence confirms the Defense statement that this transfer is described correctly. This finding states only the transfer itself and makes no claim about its timing relative to the outgoing transfer.
+   Debate: Defense agreed; Prosecution maintained it.
+
+Open questions for the case:
+- Who owns or controls bank-A:central, the four source accounts and bank-B:destination, and are any of them related?
+- What is the business purpose of the incoming transfers and of the outgoing transfer to bank-B:destination?
+- What is the fuller transaction history of bank-A:central, including other inflows and outflows around these dates, beyond the records supplied?
+Summary: The evidence supports three same-day incoming transfers to the central account shortly before its outgoing transfer. However, it contradicts the claim that all four arrived within that hour, because one arrived the previous day. The second finding, describing that earlier transfer, is supported. Account ownership, transfer purpose and fuller history remain open, and any decision to act on these findings belongs to the analyst.
+
+=== RESULT
+Case 11: 2/2 · Different currencies compared as the same amount
+Case 12: 2/2 · Onward transfer sent before the money arrived
+Case 13: 2/2 · Within the hour, when one transfer came a day earlier
+Findings as expected: 6/6

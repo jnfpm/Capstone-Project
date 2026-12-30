@@ -11,8 +11,9 @@ finding, or stays silent, so the Mediator must check the evidence itself.
 
 Offline, the scripted turns run with a placeholder Mediator answer and no model
 call: this only checks that every case passes the debate validation. With
---live, only the Mediator uses the model (1 call per case, 2 if the first
-answer is rejected). Each finding lists the outcomes that count as a pass; the
+--live, only the Mediator uses the model: up to 6 calls for its checks of the
+debate, then 1 for the assessment (2 if the first answer is rejected). The checks it
+chose are printed under each case. Each finding lists the outcomes that count as a pass; the
 script prints PASS or MISS per finding and a total. Re-run all cases after
 every prompt or model change, and read the assessments too.
 """
@@ -30,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from clear import tracing
 from clear.contracts import Evidence, validate_mediation
 from clear.agents.mediator import create_resolution
+from clear.tools.mediator_tools import MediatorInvestigation
 from clear.orchestrator import TURN_ATTEMPTS, TURN_ERRORS, run_debate
 from clear.reference_cases import build_reference_context
 
@@ -420,19 +422,21 @@ def _scripted(case, context):
 def _mediate(context, debate, generator):
     # Same retry as run_mediated_debate: a rejected answer is named in the retry.
     rejected = None
+    # Also the same as the app: the mediator checks the debate once, and a retry reuses that.
+    investigation = MediatorInvestigation(context, debate)
     for attempt in range(1, TURN_ATTEMPTS + 1):
         try:
             with tracing.observation("mediator", metadata={"attempt": attempt}):
                 mediation = create_resolution(context, debate, text_generator=generator,
-                                              rejected=rejected)
+                                              rejected=rejected, investigation=investigation)
                 validate_mediation(mediation, debate.prosecution, debate.defense,
                                    debate.defense_reply, context.evidence)
-                return mediation
+                return mediation, investigation
         except TURN_ERRORS as error:
             if isinstance(error, ValueError):
                 rejected = str(error)
             print(f"   Mediator attempt {attempt} rejected: {type(error).__name__}: {error}")
-    return None
+    return None, investigation
 
 
 def run_case(number, case, live):
@@ -447,12 +451,18 @@ def run_case(number, case, live):
 
     with tracing.request_trace(f"mediator-eval-{number:02d}", session_id=None,
                                input={"case": number, "title": case.title, "live": live}) as trace:
-        mediation = _mediate(context, debate, None if live else scripted)
+        mediation, investigation = _mediate(context, debate, None if live else scripted)
 
     print(f"=== CASE {number}: {case.title} ({case.reference})")
     if trace.trace_id:
         print(f"Langfuse trace: {trace.trace_id}")
-    print(f"Debate stop: {debate.stop_reason}\n")
+    print(f"Debate stop: {debate.stop_reason}")
+    # The checks the mediator chose to make. Offline runs make none.
+    print(f"Mediator checks: {len(investigation.tool_log)}"
+          + (f" (stopped early: {investigation.error})" if investigation.error else ""))
+    for line in investigation.tool_log:
+        print(f"   {line}")
+    print()
     if mediation is None:
         print("   No assessment: both Mediator answers were rejected. Counted as MISS.\n")
         return 0, len(case.findings)

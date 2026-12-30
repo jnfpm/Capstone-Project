@@ -364,6 +364,10 @@ open questions and summary, and give one score per criterion.
   the failed stage separately.
 - Add a short English comment to each score that names the finding and the
   evidence or sentence behind it.
+- The `mediator investigation` step inside `mediator` shows the checks the
+  Mediator chose before it wrote the assessment. The checks are not scored on
+  their own: score the assessment, and use the checks to see why it got a fact
+  right or wrong.
 
 ### 1. mediator_balance
 
@@ -446,8 +450,9 @@ python -B clear/evaluation/run_mediator_probe.py --live                 # all te
 ```
 
 - Offline, a placeholder answer checks only that each scripted debate passes
-  validation. Live, each case costs 1 Mediator call (2 if the first answer is
-  rejected), about USD 0.16.
+  validation, and the Mediator makes no checks. Live, each case costs up to 6
+  calls for the Mediator's checks of the debate and 1 for the assessment (2 if
+  the first answer is rejected). The checks it chose are printed under each case.
 - The script prints PASS or MISS per finding, a total per case and overall, and
   sends one `mediator-eval-NN` trace per case.
 - After every prompt or model change, run all ten and compare with the last
@@ -467,7 +472,8 @@ in each Langfuse trace.
 | Full set, set 1 | 28 Dec 17:56 | `claude-opus-5-5` | with P12 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v1.txt` |
 | Full set, set 2 | 28 Dec 23:49 | `claude-opus-5-5` | with P13 | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v2.txt` |
 | Full set, set 3 | 29 Dec 01:35 | `claude-opus-5-5` | with P14 and the retry note | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v3.txt` |
-| Full set, set 4 | 29 Dec 02:34 | `claude-opus-5-5` | one schema key per finding (final) | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v4.txt` |
+| Full set, set 4 | 29 Dec 02:34 | `claude-opus-5-5` | one schema key per finding (final without tools) | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v4.txt` |
+| Full set, set 5 | 30 Dec | `claude-opus-5-5` | with its own tools (see below) | 10 cases (23 findings) | 23/23 | `mediator_runs/probe_set_v5.txt` |
 
 In set 3, case 10's first answer had a five-sentence summary and was rejected.
 The retry received the validation message and returned three sentences.
@@ -531,6 +537,42 @@ set and validation alerts:
 
 The test result above is not changed by these fixes. No test alert was run
 with them.
+
+### The Mediator with its own tools (30 Dec)
+
+Before this change the Mediator made one assessment call: the code decided every
+step, so it was a workflow, not an agent. Now it first checks the finished
+debate with three read-only tools (`compare_transactions`, `get_debate_point`,
+`get_evidence`; see `docs/TOOLS.md`). The model chooses which to call, in what
+order, or none, with up to 6 lookups. The checks run once per review, and a
+second attempt reuses them. The assessment prompt, schema and validation are
+unchanged; the checks are added to the prompt and marked as not being
+evidence. Without checks the prompt is identical to the version before.
+
+Every run before this change used the Mediator without tools, and none was
+rerun. The test alerts were not run with the tools.
+
+| Run | What it tests | Mediator checks | Result | File |
+|---|---|---|---|---|
+| Evaluation set, set 5 | The same 10 cases | 1 to 5 per case (27 in all) | 23/23, all on the first attempt | `mediator_runs/probe_set_v5.txt` |
+| Validation 3519372 v9 | Real alert, a three-account cycle | 5 | Complete | `mediator_runs/3519372_v9.txt` |
+| Three extra cases (11–13) | Errors that need two transfers compared: a Euro payment read as USD, an onward transfer sent before the money arrived, a transfer a day outside "within the hour" | 2 per case | 6/6, all on the first attempt | `mediator_runs/new_cases_v1.txt` |
+| Validation 3506983 v1 | Real alert never run before | 3 | Complete, first attempt | `mediator_runs/3506983_v1.txt` |
+| Validation 3507369 v1 | Real alert never run before | 5 | Complete, first attempt | `mediator_runs/3507369_v1.txt` |
+
+Cases 11 to 13 use the records of case 1 with one transfer added, and the same
+pass rules. 3506983 and 3507369 were drawn at random (seed `20261230`) from the
+validation alerts of 2022-09-07 not used before. Their labels are withheld
+until they are scored. Every amount, date and account in both assessments was
+checked against the case records, and all were correct.
+
+Reading these runs found no new failure type and two judgement issues, each
+seen once. In 3507369 finding 2 is `supported`, although its own text limits
+the claim ("repeated bursts" holds only loosely); `partially_supported` would
+match the reasoning. In 3506983 one open question asks about something the
+records already answer. Neither appears in the runs before the tools. They
+are kept as known limitations instead of a new prompt rule, which could lower
+findings that are right today and would need every run repeated.
 
 ### Limits of these scores
 
