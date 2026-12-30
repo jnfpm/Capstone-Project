@@ -193,7 +193,7 @@ uv run python -m clear.evaluation.evaluate_regulation_retrieval  # regulation se
 The criteria and results of every agent are in
 [CRITERIAEVALUATION.md](clear/evaluation/CRITERIAEVALUATION.md). The scoring model's results (PR-AUC,
 precision and recall for each daily alert budget) are in
-[MODELFINDINGS.md](modelling/reports/MODELFINDINGS.md). The regulation benchmark reports
+[model_findings.md](modelling/reports/model_findings.md). The regulation benchmark reports
 Hit@5 and MRR@5 for six queries. It checks for regressions and is not a validated legal
 benchmark.
 
