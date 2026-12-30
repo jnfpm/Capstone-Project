@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +12,7 @@ from dataclasses import asdict
 # the project root, so direct execution can still import the clear package.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from clear import config
+from clear.evaluation import project_commit
 from clear.tools.investigation_tools import Investigation
 from clear.agents.defense import create_report as defense
 from clear.agents.prosecution import create_report as prosecution
@@ -51,10 +51,7 @@ def main():
         stem = stems[case]
         if (output_dir / f"{stem}_{tag}.txt").exists():
             parser.error("An output with this experiment name already exists. Choose a new tag.")
-    # Save the code version so we can trace which code produced the reports.
-    commit = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], text=True, cwd=project_root
-    ).strip()
+    commit = project_commit(project_root)
     for case in args.cases:
         stem = stems[case]
         context = build_reference_context(case)
