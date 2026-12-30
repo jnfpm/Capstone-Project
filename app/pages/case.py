@@ -23,7 +23,7 @@ from alerts_data import STATUS_BY_DECISION, load_alerts
 from components import RISK_STYLES, STATUS_STYLES
 from styles import ai_notice
 
-REVIEW_CALLS = 18  # Upper bound of model calls for one full review, as on the Assistant page.
+REVIEW_CALLS = 30  # Upper bound of model calls for one full review, as on the Assistant page.
 
 store = st.session_state.store  # made once per tab in main.py
 st.html(view.css())
