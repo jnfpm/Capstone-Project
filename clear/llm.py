@@ -1,4 +1,4 @@
-"""Generate and parse structured reports, debate turns and mediator assessments."""
+"""Ask the AI for the reports, debate turns and mediator's answer, and check what comes back."""
 
 import json
 from collections.abc import Callable, Sequence
@@ -7,51 +7,51 @@ from dataclasses import asdict, replace
 from clear import config, tracing
 from clear.case_context import compact_records
 from clear.contracts import (
-    REPORT_JSON_SCHEMA,
-    REPLY_JSON_SCHEMA,
     REBUTTAL_JSON_SCHEMA,
-    ProsecutionRebuttal,
+    REPLY_JSON_SCHEMA,
+    REPORT_JSON_SCHEMA,
     AgentName,
     AgentReport,
+    DefenseReply,
     Evidence,
     Finding,
-    DefenseReply,
-    ReplyFinding,
     MediatorFinding,
     MediatorResolution,
+    ProsecutionRebuttal,
+    ReplyFinding,
     debate_record,
     mediation_json_schema,
     pending_findings,
     unrebutted_objections,
+    validate_mediation,
     validate_reply,
     validate_report,
-    validate_mediation,
 )
 from clear.prompts import (
+    DEFENSE_REPLY_SYSTEM_PROMPT,
+    FINAL_DEFENSE_SYSTEM_PROMPT,
     MEDIATOR_SYSTEM_PROMPT,
+    REBUTTAL_SYSTEM_PROMPT,
     REVISION_SYSTEM_PROMPTS,
     SYSTEM_PROMPTS,
-    DEFENSE_REPLY_SYSTEM_PROMPT,
-    build_mediator_prompt,
-    build_followup_prompt,
-    REBUTTAL_SYSTEM_PROMPT,
-    FINAL_DEFENSE_SYSTEM_PROMPT,
     build_defense_reply_prompt,
+    build_followup_prompt,
+    build_mediator_prompt,
     build_revision_prompt,
     build_user_prompt,
 )
 
-# Tests can supply a fake function with the same two text inputs as the API.
-# This lets us test the flow without sending requests or spending API credit.
+# In tests we pass in a fake function instead of the real AI, so we can try the whole
+# review without spending API credit.
 TextGenerator = Callable[[str, str], str]
 
 
 class _Citations:
-    """Keep long evidence IDs out of model responses without dropping facts."""
+    """Swap the long evidence IDs for short labels like E1, and swap them back afterwards."""
 
     def __init__(self, evidence: Sequence[Evidence], *, compact: bool):
-        # E1 means the first fact in THIS packet only. The two agents may
-        # see different evidence, so never share their short labels.
+        # E1 is just the first fact in this list. Prosecution and defense may have seen
+        # different evidence, so E1 can mean something else for each of them.
         self.encode = {
             item.id: f"E{i}" if compact else item.id
             for i, item in enumerate(evidence, start=1)
@@ -62,12 +62,12 @@ class _Citations:
                 compact_records(evidence, self.encode), ensure_ascii=False, separators=(",", ":")
             )
         else:
-            # Keep the original format for scripts that supply their own answers.
+            # Tests write their own answers with the full IDs, so there we keep them.
             self.json = json.dumps([asdict(item) for item in evidence], ensure_ascii=False)
 
     def for_prompt(self, report: AgentReport | DefenseReply | ProsecutionRebuttal):
-        # The reply and mediator use a new, shared packet. Relabel the
-        # previous arguments to match it, without changing the saved reports.
+        # In the debate everyone sees the same evidence list, so we relabel the earlier
+        # arguments to match it. The saved reports don't change.
         if isinstance(report, (DefenseReply, ProsecutionRebuttal)):
             return replace(report, replies=self._translate(report.replies, self.encode))
         return replace(report, findings=self._translate(report.findings, self.encode))
@@ -89,17 +89,16 @@ class _Citations:
 def _generate_text(
     system_prompt: str, user_prompt: str, *, json_schema: dict | None = None
 ) -> str:
-    """Send prompts to the configured provider and return its text response."""
+    """Send the prompts to the AI and return the text it answers with."""
     user_prompt = (
         "Each key in facts (e.g. E1) is an evidence ID. Cite those keys in evidence_ids.\n"
         + user_prompt
     )
-    # Independent reports keep their existing schema. The debate reply supplies
-    # its own schema because it must identify the arguments being answered.
+    # Reports use the normal form. Debate turns and the mediator bring their own.
     schema = REPORT_JSON_SCHEMA if json_schema is None else json_schema
     if not config.API_KEY:
         raise RuntimeError(f"{config.KEY_NAME} is empty. Add it to the project .env file.")
-    # One generation per provider call: model, prompts, response, tokens and errors.
+    # Each call is recorded in the trace, with its prompts, answer, tokens and any error.
     with tracing.observation(
         "model-call",
         as_type="generation",
@@ -112,7 +111,7 @@ def _generate_text(
 def _call_provider(
     system_prompt: str, user_prompt: str, schema: dict, generation: tracing.Observation
 ) -> str:
-    """Make the provider request and record its response on the generation."""
+    """Make the actual request to Google or Anthropic and record the answer in the trace."""
     if config.PROVIDER == "google":
         from google import genai
 
@@ -133,10 +132,9 @@ def _call_provider(
     if config.PROVIDER == "anthropic":
         import anthropic
 
-        client = anthropic.Anthropic(api_key=config.API_KEY)
-        # Send the instructions, case text and required answer format together.
-        # The schema controls the format, not whether the claims are correct.
-        response = client.messages.create(
+        anthropic_client = anthropic.Anthropic(api_key=config.API_KEY)
+        # The schema makes sure the form is filled in properly, not that the claims are right.
+        message = anthropic_client.messages.create(
             model=config.MODEL,
             max_tokens=config.ANTHROPIC_MAX_TOKENS,
             system=system_prompt,
@@ -144,17 +142,16 @@ def _call_provider(
             output_config={"format": {"type": "json_schema", "schema": schema}},
         )
         text = "".join(
-            block.text for block in response.content if getattr(block, "type", None) == "text"
+            block.text for block in message.content if block.type == "text"
         )
         generation.update(
             output=text,
-            usage_details=tracing.anthropic_usage(response),
-            metadata={"stop_reason": response.stop_reason},
+            usage_details=tracing.anthropic_usage(message),
+            metadata={"stop_reason": message.stop_reason},
         )
-        # A token-limited response is incomplete even if its text happens to
-        # parse as JSON. Reject it before parsing rather than repairing or
-        # silently accepting a partial report. Retrying is a separate decision.
-        if response.stop_reason == "max_tokens":
+        # If the model ran out of space, its answer was cut short. We reject it, even if
+        # what's there looks complete.
+        if message.stop_reason == "max_tokens":
             raise RuntimeError(
                 "Anthropic stopped at the response token limit "
                 f"(ANTHROPIC_MAX_TOKENS={config.ANTHROPIC_MAX_TOKENS}). "
@@ -169,9 +166,7 @@ def _call_provider(
 
 
 def _parse_report(response_text: str, expected_agent: AgentName) -> AgentReport:
-    """Convert provider JSON to the shared report type, rejecting bad shapes."""
-    # The API returns text. Turn it into Python data before checking its fields.
-    # Reject a response for the wrong role: defense must not become prosecution.
+    """Turn the AI's text into a report, and reject it if something is missing or extra."""
     try:
         payload = json.loads(response_text)
     except json.JSONDecodeError as error:
@@ -206,36 +201,30 @@ def generate_report(
     *,
     text_generator: TextGenerator | None = None,
 ) -> AgentReport:
-    """Draft, revise once against the same evidence, and validate both reports."""
+    """Write one side's report in two calls: a first draft, then an edited version."""
     if agent not in SYSTEM_PROMPTS:
         raise ValueError(f"Unsupported agent: {agent!r}.")
 
-    # Step 1: turn the supplied facts into text that the model can read.
-    # Both the first draft and its revision receive this same evidence text.
-    # Scripted tests use their original fixture IDs. Live calls use short labels.
+    # The draft and the edit both work from this same evidence.
     citations = _Citations(evidence, compact=text_generator is None)
     user_prompt = build_user_prompt(agent, citations.json)
-    # Step 2: use the fake function in tests, or the real API in a live review.
     generate = text_generator or _generate_text
-    # Each step is traced, so a failed check is visible on the step that failed.
+    # We trace the two steps separately, so it's easy to see which one failed.
     with tracing.observation(f"{agent} draft"):
         response_text = generate(SYSTEM_PROMPTS[agent], user_prompt)
-        # Step 3: check the draft before asking the model to edit it.
-        # A broken draft stops here; it is not silently accepted.
+        # If the draft is broken, we stop here instead of paying for an edit.
         report = _parse_report(response_text, agent)
         validate_report(replace(report, findings=citations.restore(report.findings)), evidence)
 
-    # Step 4: ask the same model to edit its own draft ONCE.
-    # It checks wording and references using the original facts.
-    # It never sees the other agent's report. This is not a debate.
-    # Editing can still make mistakes, so the revised report needs checking too.
+    # Now the model edits its own draft, comparing it with the evidence. It still hasn't seen
+    # the other side's report: the debate comes later.
     revision_prompt = build_revision_prompt(
         agent, json.dumps(asdict(report), ensure_ascii=False), citations.json
     )
     with tracing.observation(f"{agent} revision"):
         revised_text = generate(REVISION_SYSTEM_PROMPTS[agent], revision_prompt)
-        # Step 5: check and return the revised version, not the original draft.
-        # If this check fails, report the error instead of hiding it.
+        # The edit can add new mistakes, so we check it again. If it fails, we don't go back
+        # to the draft: the error is reported.
         revised_report = _parse_report(revised_text, agent)
         revised_report = replace(revised_report, findings=citations.restore(revised_report.findings))
         validate_report(revised_report, evidence)
@@ -249,8 +238,8 @@ def generate_defense_reply(
     *,
     text_generator: TextGenerator | None = None,
 ) -> DefenseReply:
-    """Generate the opening Defense reply in one call. Later turns use generate_followup."""
-    # Stop before spending a call if either initial report is invalid.
+    """Ask the defense for its first reply. generate_followup handles the later turns."""
+    # We check both reports first, so we don't pay for a call that can't work.
     if prosecution.agent != "prosecution" or defense.agent != "defense":
         raise ValueError("debate requires prosecution and defense reports in that order.")
     validate_report(prosecution, evidence)
@@ -259,13 +248,15 @@ def generate_defense_reply(
     prompt = build_defense_reply_prompt(
         citations.for_prompt(prosecution), citations.for_prompt(defense), citations.json
     )
-    reply = _generate_turn("defense", DEFENSE_REPLY_SYSTEM_PROMPT, prompt, citations, text_generator)
+    reply: DefenseReply = _generate_turn(
+        "defense", DEFENSE_REPLY_SYSTEM_PROMPT, prompt, citations, text_generator
+    )
     validate_reply(reply, prosecution, evidence)
     return reply
 
 
 def generate_followup(evidence, prosecution, first, *, rebuttal=None, pending=None, text_generator=None):
-    """Only the final defense turn receives a rebuttal and a list of pending points."""
+    """Ask for the prosecution's rebuttal or, if we already have one, the defense's last reply."""
     citations = _Citations(evidence, compact=text_generator is None)
     prompt = build_followup_prompt(
         citations.for_prompt(prosecution), citations.for_prompt(first), citations.json,
@@ -277,7 +268,7 @@ def generate_followup(evidence, prosecution, first, *, rebuttal=None, pending=No
 
 
 def _generate_turn(speaker, system, prompt, citations, text_generator):
-    """One generation per turn. Restore case IDs before returning to the orchestrator."""
+    """Make one debate turn: ask the AI, check the form and put the real evidence IDs back."""
     schema = REBUTTAL_JSON_SCHEMA if speaker == "prosecution" else REPLY_JSON_SCHEMA
     if text_generator is not None:
         response = text_generator(system, prompt)
@@ -309,7 +300,7 @@ def _generate_turn(speaker, system, prompt, citations, text_generator):
 
 
 def _numbered_findings(named: dict) -> list:
-    """Turn {"finding_2": {...}} into [{"prosecution_finding": 2, ...}]."""
+    """Turn the mediator's named fields into a list: "finding_2" becomes finding number 2."""
     findings = []
     for key, item in named.items():
         number = key.removeprefix("finding_")
@@ -333,20 +324,21 @@ def generate_mediator_resolution(
     text_generator: TextGenerator | None = None,
     rejected: str | None = None,
 ) -> MediatorResolution:
-    """Assess every prosecution finding against both positions and original evidence.
+    """Ask the mediator to assess every prosecution finding, and check its answer.
 
-    rejected is the validation error of the previous answer, when this is a retry.
+    On a second attempt, rejected says what was wrong with the first answer.
     """
-    # Validate all inputs before sending arguments to another model call.
+    # Everything the mediator will read is checked before we pay for the call.
     validate_report(prosecution, evidence)
     validate_report(defense, evidence)
     validate_reply(reply, prosecution, evidence)
-    # Points still open after the rebuttal that the final defense turn skipped.
+    # We tell the mediator what was left without an answer: first, the open points that the
+    # defense skipped in its last turn.
     unanswered = set()
     if rebuttal is not None and response is not None:
         answered = {item.prosecution_finding for item in response.replies}
         unanswered = pending_findings(reply, rebuttal, evidence) - answered
-    # Defense objections the rebuttal skipped (validation run 3254461 v4).
+    # Then, the defense's objections that the prosecution skipped.
     unrebutted = unrebutted_objections(reply, rebuttal) if rebuttal is not None else set()
     citations = _Citations(evidence, compact=text_generator is None)
     prompt = build_mediator_prompt(
@@ -362,7 +354,7 @@ def generate_mediator_resolution(
     if text_generator is not None:
         answer = text_generator(MEDIATOR_SYSTEM_PROMPT, prompt)
     else:
-        # One required key per finding, so no finding can be left out.
+        # Each finding has its own required field, so the model can't leave one out.
         answer = _generate_text(
             MEDIATOR_SYSTEM_PROMPT, prompt,
             json_schema=mediation_json_schema(len(prosecution.findings)),
@@ -378,8 +370,8 @@ def generate_mediator_resolution(
         raise ValueError(
             "The mediator response must contain agent, findings, open_questions and summary."
         )
-    # The model answers with named keys (finding_1, ...); scripted answers may
-    # still use the numbered list. Both become the same list here.
+    # The real AI answers with named fields (finding_1, ...), but some tests still use a
+    # list. Here we turn both into the same list.
     if isinstance(payload["findings"], dict):
         payload["findings"] = _numbered_findings(payload["findings"])
     if payload["agent"] != "mediator" or not isinstance(payload["findings"], list):
@@ -404,10 +396,10 @@ def generate_mediator_resolution(
             raise ValueError(f"Mediator finding {number} evidence_ids must be strings.")
         if not isinstance(item["open_questions"], list):
             raise ValueError(f"Mediator finding {number} open_questions must be a list.")
-        # The debate sentence comes from the recorded positions, not from the model.
+        # Our code writes the sentence about the debate, because the model got it wrong before.
         findings.append(MediatorFinding(
             **item,
-            debate=debate_record(item.get("prosecution_finding"), reply, rebuttal, response),
+            debate=debate_record(item["prosecution_finding"], reply, rebuttal, response),
         ))
 
     if not isinstance(payload["summary"], str):

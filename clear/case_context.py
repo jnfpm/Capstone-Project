@@ -1,20 +1,26 @@
-"""Prepare one alert's facts and model results for the agents."""
+"""Put together the case folder for one alert: a list of facts, each with its own ID.
+
+The agents only see what we put in here, so the training labels must never get in.
+"""
 
 import hashlib
 import json
 import math
 import re
 from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import groupby
 from numbers import Real
-from typing import Callable, Mapping, Sequence
 
 from clear.contracts import Evidence, EvidenceSource
 
 
 def compact_records(evidence: Sequence[Evidence], labels: Mapping[str, str]) -> list[dict]:
-    """Write the source and reference once per record, keeping each fact citable."""
+    """Write the facts in a shorter form for the AI.
+
+    Facts from the same record share one source and reference, so we don't repeat them.
+    """
     records = []
     for (source, reference), facts in groupby(evidence, key=lambda e: (e.source, e.reference)):
         records.append({
@@ -25,7 +31,8 @@ def compact_records(evidence: Sequence[Evidence], labels: Mapping[str, str]) -> 
     return records
 
 
-# These are useful case details. Training labels are intentionally not included.
+# Only the fields listed here reach the agents. The training labels are left out on purpose:
+# they hold the right answer.
 ALERT_FIELDS = (
     "Timestamp",
     "acct_from",
@@ -50,35 +57,35 @@ TRANSACTION_FIELDS = (
     "acct_to",
     "country_from",
     "country_to",
-    "Bank Name_from",  # Include the sender bank name when the source row contains it.
-    "Bank Name_to",  # Include the receiver bank name when the source row contains it.
+    "Bank Name_from",
+    "Bank Name_to",
 )
 
 
 @dataclass(frozen=True)
 class CaseContext:
-    """The evidence prepared for one alert review."""
+    """The case folder: the alert's ID and all the evidence about it."""
 
     alert_id: str
     evidence: tuple[Evidence, ...]
-    # Only the dataset service can attach a lookup for these two accounts.
-    # A fictional case must never accidentally read the local IBM dataset.
+    # A way to look up older transfers. Only service.py sets it, for real alerts, so a made-up
+    # case never reads real data by accident.
     older_history: Callable[[], tuple[Evidence, ...]] | None = None
 
 
 def _slug(value: str) -> str:
-    """Make an ID part from a value without changing its meaning elsewhere."""
+    """Turn a value into simple text we can use in an ID."""
     return re.sub(r"[^a-zA-Z0-9]+", "-", value).strip("-").lower() or "unknown"
 
 
 def _stable_key(value: str) -> str:
-    """Keep IDs readable while distinguishing values with the same slug."""
+    """Add a short code to the ID, so two similar values don't end up with the same one."""
     digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
     return f"{_slug(value)}-{digest}"
 
 
 def _display(value: object) -> str | None:
-    """Turn a simple data value into readable text, skipping missing numbers."""
+    """Turn a value into text, or return None if it's missing."""
     if value is None:
         return None
     if isinstance(value, Real) and not math.isfinite(float(value)):
@@ -90,7 +97,7 @@ def _display(value: object) -> str | None:
 
 
 def _transaction_id(transaction: Mapping[str, object]) -> str:
-    """Use a stable row ID, or hash the allowed transaction facts."""
+    """Use the transaction's own ID. If it has none, make one from its details."""
     for key in ("row_id", "transaction_id", "id"):
         value = _display(transaction.get(key))
         if value:
@@ -114,7 +121,7 @@ def _add_facts(
     facts: Mapping[str, object],
     allowed_fields: Sequence[str],
 ) -> None:
-    """Add only the selected fields as separately citeable evidence."""
+    """Add each allowed field as its own piece of evidence, so it can be cited separately."""
     for field in allowed_fields:
         if field not in facts:
             continue
@@ -138,14 +145,14 @@ def build_case_context(
     model_output: Mapping[str, object],
     additional_evidence: Sequence[Mapping[str, object]] = (),
 ) -> CaseContext:
-    """Build stable, citeable evidence without exposing training labels."""
+    """Turn the alert, its transfers and the model's result into numbered evidence."""
     if not alert_id.strip():
         raise ValueError("alert_id cannot be empty.")
 
     alert_key = _stable_key(alert_id)
     evidence: list[Evidence] = []
 
-    # Keep alert facts and transaction facts separate for clear citations.
+    # The alert and the transfers stay separate, so it's clear which one is being cited.
     _add_facts(
         evidence,
         evidence_id=f"alert-{alert_key}",
@@ -155,7 +162,8 @@ def build_case_context(
         allowed_fields=ALERT_FIELDS,
     )
 
-    # Duplicate row IDs would make citations ambiguous, so reject them.
+    # If two transfers had the same ID, we couldn't tell which one was cited, so we stop.
+    # Transfers without an ID can look the same, so we number the repeated ones instead.
     seen_transactions: set[str] = set()
     duplicate_counts: Counter[str] = Counter()
     for transaction in transactions:
@@ -180,7 +188,7 @@ def build_case_context(
             allowed_fields=TRANSACTION_FIELDS,
         )
 
-    # Scores and explanations remain labeled as model output, not factual proof.
+    # We label these as model output: a score is a signal, not proof.
     for field in ("score", "alert"):
         value = _display(model_output.get(field))
         if value is not None:
@@ -219,10 +227,10 @@ def build_case_context(
         description = _display(record.get("description"))
         if not evidence_id or not reference or not description:
             raise ValueError("additional evidence requires an ID, reference and description.")
-        evidence_source = _display(record.get("source"))  # Read the declared source type.
-        if evidence_source not in ("case_record", "regulation"):  # Allow vetted legal passages as evidence.
-            raise ValueError("additional evidence source must be 'case_record' or 'regulation'.")  # Reject unknown source types.
-        validated_source: EvidenceSource = "regulation" if evidence_source == "regulation" else "case_record"  # Keep the value within supported evidence types.
+        evidence_source = _display(record.get("source"))
+        if evidence_source not in ("case_record", "regulation"):
+            raise ValueError("additional evidence source must be 'case_record' or 'regulation'.")
+        validated_source: EvidenceSource = "regulation" if evidence_source == "regulation" else "case_record"
         if evidence_id in seen_evidence_ids:
             raise ValueError(f"duplicate evidence ID: {evidence_id!r}.")
         evidence.append(
