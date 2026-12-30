@@ -68,8 +68,8 @@ an alert's newest decision, and in `reviews` its newest review. The review index
 
 ## Saved reviews
 
-A review makes up to 18 model calls: two independent reports, a two-round debate and the
-mediator. `review_alert` (`clear/tools/chat_tools.py`) turns each review into one document with the
+A review makes up to 24 model calls, second attempts included: two independent reports, a
+two-round debate and the mediator. `review_alert` (`clear/tools/chat_tools.py`) turns each review into one document with the
 reports, every debate turn, the mediator's assessment, the evidence they cite, and when, with
 which provider and model, and how the debate ended. A review is **complete** only when the
 debate ended in one of its two successful ways (`max_rounds_reached`, `no_pending_objections`)
