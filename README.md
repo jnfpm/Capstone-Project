@@ -3,6 +3,8 @@
 CLEAR is a decision-support platform for AML (Anti-Money Laundering) compliance analysts.
 A transaction-scoring machine learning model filters daily alerts, and a collaborative multi-agent LLM layer reviews flagged transactions, debates opposing perspectives (prosecution vs. defense), and validates evidence citations.
 
+**Live app:** <https://capstone-project-y99to5s9agxejzvjecqcsy.streamlit.app>
+
 ## Project structure
 
 | Directory | Purpose |
@@ -191,6 +193,8 @@ Retraining is optional. Running `uv run --locked --with matplotlib==3.11.2 pytho
 replaces saved models, predictions and reports. Refresh runtime data after retraining.
 
 ## Deploy it
+
+The public deployment runs at <https://capstone-project-y99to5s9agxejzvjecqcsy.streamlit.app>.
 
 For an existing deployment, check the configured entry point when moving to this layout.
 The Streamlit entry point is now `app/main.py`.
