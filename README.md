@@ -18,9 +18,6 @@ A transaction-scoring machine learning model filters daily alerts, and a collabo
 | [scripts](scripts/) | Transaction loading, user management, runtime data exports and individual reviews |
 | [docs](docs/ARCHITECTURE.md) | Architecture, tools, tracing and project documents |
 
-Use the [project proposal](docs/proposals/CapstoneProjectProposal.pdf) and
-[handbook](docs/proposals/Capstone_Handbook.pdf) for the original project scope.
-
 ## How it works
 
 1. `modelling/pipeline/03_MODELLING.py` processes IBM AML transaction data and scores daily alerts with a trained LightGBM model.
@@ -283,10 +280,7 @@ The storage layer follows the course's reference project
 with a local and a MongoDB implementation chosen by `make_store()`, `config.py` as the only
 module that reads the environment, one store per browser tab, and a MongoDB test that runs in
 its own database on explicit opt-in. The code in `clear/store.py` and
-`scripts/` was written for CLEAR.
-
-`.devcontainer/devcontainer.json` is the dev container template that GitHub Codespaces and
-Streamlit Community Cloud generate. No other code is taken from another project.
+`scripts/` was written for CLEAR. No other code is taken from another project.
 
 Data and sources:
 
