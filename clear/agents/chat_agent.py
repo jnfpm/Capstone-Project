@@ -1,18 +1,15 @@
 """Run a multi-turn chat with a small, allowlisted set of application tools."""
 
 from __future__ import annotations
-
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
-
 from clear import config, tracing
 from clear.prompts import CHAT_SYSTEM_PROMPT
 
 MAX_TOOL_ROUNDS_PER_TURN = 5
-# Arguments longer than this are cut in the action log, so a long note cannot fill the history.
-MAX_LOG_ARGUMENT_CHARS = 200
+MAX_LOG_ARGUMENT_CHARS = 200 # Arguments longer than this are cut so a long note cannot fill the history.
 TOOL_LOG_HEADER = "[Tool log added by the app: the tools you called before this answer, and their outcomes.]"
 
 
@@ -28,8 +25,8 @@ class ChatTool:
 class ChatResult:
     text: str
     tools_used: tuple[str, ...]
-    # One line per tool call, such as 'record_analyst_decision({"row_id": 1}) -> recorded'.
-    # Store it with the answer: later turns send it back, so the model knows what it did.
+    # One line per tool call
+    # The app keeps it with the answer and sends it back on the next turns
     tool_log: tuple[str, ...] = ()
 
 
@@ -112,7 +109,6 @@ def run_chat_turn(
     session_id: str | None = None,
 ) -> ChatResult:
     """Answer one user turn, letting the model chain tools for several rounds.
-
     Each call is one trace, linked to its conversation through session_id.
     """
     last = messages[-1] if messages else None
@@ -175,7 +171,6 @@ def run_tool_loop(
     model: str | None = None,
 ) -> ChatResult:
     """Let the provider choose tools, using only the list supplied by the caller.
-
     model defaults to config.MODEL, which the prosecution and defense investigations use.
     The assistant chat passes config.CHAT_MODEL.
     With Anthropic, cache_history caches the whole request and cache_instructions only the

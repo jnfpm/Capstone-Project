@@ -42,7 +42,7 @@ def _failing_tool():
 
 class TracingOffTests(unittest.TestCase):
     def test_nothing_is_recorded_until_enabled(self):
-        self.assertFalse(tracing.is_enabled())
+        self.assertIsNone(tracing._client)
         with tracing.observation("step") as step:
             step.update(output="ignored")
         with self.assertRaises(ValueError), tracing.observation("step"):

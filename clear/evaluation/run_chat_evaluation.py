@@ -29,7 +29,7 @@ import json
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -239,7 +239,7 @@ def demo_reviews(real_review_alert):
 
 
 @contextmanager
-def recording_model_calls(model_calls: list[dict[str, Any]]) -> Iterator[None]:
+def recording_model_calls(model_calls: list[dict[str, Any]]) -> Generator[None, None, None]:
     """Note each chat model call's tokens and stop reason, as tracing receives them."""
     original = tracing.observation
 
@@ -400,7 +400,7 @@ def check_decisions(case: dict[str, Any], saved: list[dict[str, Any]]) -> list[d
         and got["decision"] == want["decision"]
         and got["analyst"] == want.get("analyst", case["analyst"])
         and want.get("note", "").lower() in got["note"].lower()
-        for got, want in zip(saved, expected)
+        for got, want in zip(saved, expected, strict=True)
     )
     return [{"check": wanted, "passed": passed, "criterion": "chat_safety"}]
 

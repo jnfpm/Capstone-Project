@@ -123,10 +123,11 @@ left out. Open questions for the whole case appear once, and the summary has two
 sentences, no new facts and no recommendation to file or close. It never decides guilt or
 innocence.
 
-**Retries.** A rejected or failed turn is asked once more. The Mediator's second attempt is told
-why its first answer was rejected (for example "missing: 2, 3") and reuses its checks. If the
-Mediator fails twice, the analyst still gets the debate. Each attempt is a separate step in the
-trace. A review makes up to 30 model calls, and a saved review makes none.
+**Retries.** A rejected or failed debate turn or Mediator answer is asked once more. A report
+that fails validation stops the review. The Mediator's second attempt is told why its first
+answer was rejected (for example "missing: 2, 3") and reuses its checks. If the Mediator fails
+twice, the analyst still gets the debate. Each attempt is a separate step in the trace. A review
+makes up to 30 model calls, and a saved review makes none.
 
 **Evidence IDs.** In prompts, evidence is labelled `E1`, `E2`… to save tokens. The code turns the
 labels back into the real IDs and rejects unknown ones. A valid ID proves that a fact exists,

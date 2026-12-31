@@ -64,7 +64,7 @@ risk = data.risk_counts(chosen)
 st.markdown("**Flagged alerts by risk level**")
 summary_tiles([
     (f"{level} risk", risk[level], f"score {band}", RISK_STYLES[level][0])
-    for level, band in zip(RISK_LEVELS, ("0.70 and above", "0.30 to 0.70", "below 0.30"))
+    for level, band in zip(RISK_LEVELS, ("0.70 and above", "0.30 to 0.70", "below 0.30"), strict=True)
 ])
 
 # ------------------------------------------------------------------ over time

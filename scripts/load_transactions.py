@@ -51,13 +51,14 @@ def documents(batch: pd.DataFrame, meta: pd.DataFrame, rates: dict[str, float]) 
     same = [
         store.same_usd_amount(paid, currency, usd, rates)
         for paid, currency, usd in zip(
-            candidates["Amount Paid"], candidates["Payment Currency"], candidates["amount_usd"]
+            candidates["Amount Paid"], candidates["Payment Currency"], candidates["amount_usd"],
+            strict=True,
         )
     ]
     matched = candidates.loc[same]
     if matched["index"].duplicated().any():
         raise SystemExit("A transaction matches two row_ids: the load would be ambiguous.")
-    ids = dict(zip(matched["index"], matched["row_id"]))
+    ids = dict(zip(matched["index"], matched["row_id"], strict=True))
     result = []
     for index, row in enumerate(batch.to_dict(orient="records")):
         document = store.to_mongo(row)

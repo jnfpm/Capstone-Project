@@ -200,7 +200,7 @@ def _get_alert_details(store: Store, arguments: dict[str, object]) -> dict[str, 
         "reason_definitions": reason_definitions(case.reasons),
         "evidence": evidence,
         "current_decision": asdict(current) if current else None,
-        # True when a completed prosecution/defense review is saved; get_review returns it.
+        # True when a completed review is saved; get_review returns it.
         # False only means none is saved: review_alert can still run one.
         "saved_review": saved_review is not None,
     }

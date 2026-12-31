@@ -29,8 +29,8 @@ def create_resolution(
         or (debate.stop_reason == "max_rounds_reached") != (debate.defense_response is not None)
     ):
         raise ValueError("An incomplete debate cannot be mediated.")
-    # In a real review the mediator first checks the debate with its tools. The checks run once:
-    # on a second attempt the same investigation is passed in and keeps its results.
+    # In a real review the mediator first checks the debate with its tools. 
+    # The checks run once: on a second attempt the same investigation is passed in and keeps its results.
     # Tests pass in a fake model, so they skip that step, like prosecution and defense.
     checks = None
     if text_generator is None:
