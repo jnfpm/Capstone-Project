@@ -38,8 +38,11 @@ its reviews use paid model calls. Refreshing the page signs the analyst out.
 | Scoring model and the data it needs | `modelling/models/txn_scorer.joblib`, `modelling/runtime_data/` | Yes |
 | Legal texts | `clear/legislations/` | Yes |
 
-`clear/store.py` is the only code that reads or writes this data. With `MONGODB_URI` it uses
-MongoDB, and without it the local files. Both return the same columns. Decisions and reviews
+The app and the agents read transactions, and read and save decisions and reviews, through
+`clear/store.py`. With `MONGODB_URI` it uses MongoDB, and without it the local files. Both return
+the same columns. Three files connect to MongoDB directly: `app/auth.py` checks sign-ins,
+`scripts/manage_users.py` manages the accounts, and `scripts/load_transactions.py` loads the
+transactions. Decisions and reviews
 are only added, never edited or deleted. The newest decision is the current one and the rest
 are the audit trail. A saved review is reused, so it costs no new model calls.
 

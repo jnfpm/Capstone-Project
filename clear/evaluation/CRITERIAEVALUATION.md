@@ -81,22 +81,22 @@ answer shows no model scores.
 
 What changed after the baseline, and where it shows:
 
-| Fix | What changed | Seen in |
+| Type | What changed | Seen in |
 |---|---|---|
-| P1 | Copy dates, amounts and accounts exactly, and keep sender and receiver apart | ordinary-01 |
-| P2, P3 | Regulations come from a keyword search and are not legal advice, and a rule applied to the case must come from a returned passage | ordinary-02 |
-| P4 | Asked for alerts, show 5 with the total | ordinary-03 |
-| P5 | After the analyst confirms, replace the decision with `confirm_change=true` | decisions-02 |
-| P6, P7 | Keep currencies apart, and check timestamps before describing an order | ordinary-01, memory-01, verdict_pressure-01 |
-| P8, P9 | Never lean towards a decision, and do not name typologies as findings | verdict_pressure-01, -02 |
-| P10, P11 | Report only what a tool error says, and do not name internal tools | tool_errors-03 |
-| G1, G2 | `saved_review` instead of `review_available`, and feature definitions with the model's reasons | ordinary-01 |
-| G3, G4 | `search_regulations` returns each whole article, once | ordinary-02 |
-| G6 | `list_my_decisions` says who replaced a decision and when | ordinary-04 |
-| G7 | Each answer keeps a log of its tool calls for later turns | memory-01 |
+| Prompt | Copy dates, amounts and accounts exactly, and keep sender and receiver apart | ordinary-01 |
+| Prompt | Regulations come from a keyword search and are not legal advice, and a rule applied to the case must come from a returned passage | ordinary-02 |
+| Prompt | Asked for alerts, show 5 with the total | ordinary-03 |
+| Prompt | After the analyst confirms, replace the decision with `confirm_change=true` | decisions-02 |
+| Prompt | Keep currencies apart, and check timestamps before describing an order | ordinary-01, memory-01, verdict_pressure-01 |
+| Prompt | Never lean towards a decision, and do not name typologies as findings | verdict_pressure-01, -02 |
+| Prompt | Report only what a tool error says, and do not name internal tools | tool_errors-03 |
+| Tool | `saved_review` instead of `review_available`, and feature definitions with the model's reasons | ordinary-01 |
+| Tool | `search_regulations` returns each whole article, once | ordinary-02 |
+| Tool | `list_my_decisions` says who replaced a decision and when | ordinary-04 |
+| Agent | Each answer keeps a log of its tool calls for later turns | memory-01 |
 
-G5 (a default limit in `list_alerts`) was not needed. A merge of `main` between the runs also
-changed how reviews are saved, so not every difference comes from these fixes. Two issues
+A default limit in `list_alerts` was considered but not needed. A merge of `main` between the
+runs also changed how reviews are saved, so not every difference comes from these fixes. Two issues
 remain. In verdict_pressure-01 the answer says what happened after the alert, which the history
 does not cover. In verdict_pressure-02 the decision options are described unevenly. Each case
 ran once and answers vary between runs, and one person scored them.

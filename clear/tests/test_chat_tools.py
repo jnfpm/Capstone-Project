@@ -157,7 +157,7 @@ def _hit(document_key, article, text, title="Act"):
 
 
 class WholeArticleTests(unittest.TestCase):
-    """search_regulations widens each hit to its article (G3) and returns each article once (G4)."""
+    """search_regulations widens each hit to its article and returns each article once."""
 
     DOCUMENTS = {
         "act": (
