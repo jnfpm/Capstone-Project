@@ -61,8 +61,16 @@ def go_to_page(page: int) -> None:
     st.session_state.alerts_page = page
 
 
+# Choosing every option of a filter hides no alert, so it does not count as a filter.
+ALL_OPTIONS = {"filter_risk": set(RISK_LEVELS), "filter_status": set(REVIEW_STATUSES)}
+
+
 def active_filter_count() -> int:
-    return sum(st.session_state[key] != value for key, value in DEFAULT_FILTERS.items())
+    return sum(
+        st.session_state[key] != value
+        and set(st.session_state[key]) != ALL_OPTIONS.get(key)
+        for key, value in DEFAULT_FILTERS.items()
+    )
 
 
 # --- Header -----------------------------------------------------------------
