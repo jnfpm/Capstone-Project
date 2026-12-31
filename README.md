@@ -186,6 +186,7 @@ Without `--live` these commands are free. With `--live` they call the model and 
 ```bash
 uv run python -m clear.evaluation.run_chat_evaluation --live     # assistant, 18 cases
 uv run python -m clear.evaluation.run_mediator_probe --live      # mediator, 10 cases
+uv run python -m clear.evaluation.run_mediator_new_cases --live  # mediator, cases 11 to 13
 uv run python scripts/run_agent_review.py --row-id 3519372       # one full review (paid)
 uv run python -m clear.evaluation.evaluate_regulation_retrieval  # regulation search, free
 ```

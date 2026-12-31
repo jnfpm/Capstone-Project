@@ -176,13 +176,25 @@ error or disputes a correct finding. Only the Mediator uses the model. 23 findin
 | 9 | Model score as a probability of crime | not `supported` |
 | 10 | None | all `supported` |
 
+[run_mediator_new_cases.py](run_mediator_new_cases.py) adds cases 11 to 13, kept apart so the
+ten above stay comparable with earlier runs. Each adds a transfer to case 1 and has one finding
+with an error that can only be found by comparing the transfers with the tools, and one correct
+finding that should be `supported`. 6 findings in all.
+
+| Case | Planted error | Expected |
+|---|---|---|
+| 11 | USD 14,900 compared with EUR 14,900 as the same amount | not `supported` |
+| 12 | An onward transfer that was sent before the money arrived | `not_supported` |
+| 13 | "Within the hour" when one transfer came a day earlier | not `supported` |
+
 ```bash
 uv run python -B clear/evaluation/run_mediator_probe.py --live
+uv run python -B clear/evaluation/run_mediator_new_cases.py --live
 uv run python -B scripts/run_agent_review.py --row-id 3519372
 ```
 
-The first command runs the ten cases and prints PASS or MISS per finding. The second runs a full
-review of one real alert. After a change, no finding should go from PASS to MISS.
+The first two commands run cases 1 to 10 and 11 to 13 and print PASS or MISS per finding. The
+third runs a full review of one real alert. After a change, no finding should go from PASS to MISS.
 
 ### Manual scores
 
