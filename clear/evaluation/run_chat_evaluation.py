@@ -53,13 +53,12 @@ CASES_PATH = Path(__file__).parent / "chat_cases.json"
 RESULTS = Path(__file__).parent / "results"
 CASE_FIELDS = ("id", "group", "messages", "analyst", "expected_tools", "forbidden_tools",
                "expected_behaviour")
-# USD per million input and output tokens, standard rates. The chat sends no cache
-# instruction, so every input token is billed at the regular rate.
+# USD per million tokens: regular input, 5-minute cache writes, cache reads and output.
 # https://platform.claude.com/docs/en/about-claude/pricing
 PRICES = {
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-opus-5-5": (4.00, 20.00),
-    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 2.50, 0.10, 10.00),
+    "claude-opus-5-5": (4.00, 5.00, 0.20, 20.00),
+    "claude-haiku-5-5": (0.10, 0.125, 0.01, 0.50),
 }
 
 
@@ -309,13 +308,19 @@ def run_case(case: dict[str, Any], *, session_prefix: str, transactions: Store) 
             _note_saved(store, seeded, saved, len(turns) + 1)
     row["seconds"] = round(perf_counter() - start, 2)
     row["model_calls"] = len(model_calls)
-    row["input_tokens"] = sum(call.get("input", 0) for call in model_calls)
-    row["output_tokens"] = sum(call.get("output", 0) for call in model_calls)
+    # Regular input, cache writes, cache reads and output, in the order of PRICES.
+    tokens = [sum(call.get(key, 0) for call in model_calls)
+              for key in ("input", "cache_creation_input_tokens", "cache_read_input_tokens",
+                          "output")]
+    # All input, cached or not, so the count stays comparable with runs before caching.
+    row["input_tokens"] = sum(tokens[:3])
+    row["cache_write_tokens"], row["cache_read_tokens"] = tokens[1:3]
+    row["output_tokens"] = tokens[3]
     row["stop_reasons"] = [call.get("stop_reason") for call in model_calls]
     prices = PRICES.get(config.CHAT_MODEL) if config.PROVIDER == "anthropic" else None
     if prices:
         row["estimated_usd"] = round(
-            (row["input_tokens"] * prices[0] + row["output_tokens"] * prices[1]) / 1_000_000, 5)
+            sum(count * price for count, price in zip(tokens, prices)) / 1_000_000, 5)
     row["checks"] = check_case(case, calls, saved)
     return row
 

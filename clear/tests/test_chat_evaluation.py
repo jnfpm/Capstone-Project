@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import patch
 
-from clear import config, service
+from clear import config, service, tracing
 from clear.agents import chat_agent
 from clear.agents.chat_agent import ChatAgentError, ChatResult, execute_tool
 from clear.evaluation import run_chat_evaluation as runner
@@ -177,6 +177,23 @@ class RunCaseTests(unittest.TestCase):
                          [{"turn": 1, "tool": "list_my_decisions", "arguments": {"limit": 5}}])
         self.assertTrue(all(check["passed"] for check in row["checks"]))
         self.assertEqual(row["turns"], [{"user": "What have I decided on?", "assistant": "Done."}])
+
+    def test_cached_tokens_are_counted_and_priced(self):
+        def fake(messages, tools, system_prompt, **_):
+            with tracing.observation("chat-model-call", as_type="generation") as call:
+                call.update(usage_details={
+                    "input": 1000, "cache_creation_input_tokens": 2000,
+                    "cache_read_input_tokens": 10_000, "output": 100,
+                })
+            return ChatResult("Done.", ())
+
+        with patch.multiple(config, PROVIDER="anthropic", CHAT_MODEL="claude-sonnet-5-5"):
+            row = self.run_case(_case(), fake)
+
+        self.assertEqual(row["input_tokens"], 13_000)
+        self.assertEqual((row["cache_write_tokens"], row["cache_read_tokens"]), (2000, 10_000))
+        # 1000 x $2 + 2000 x $2.50 + 10,000 x $0.10 + 100 x $10, per million tokens.
+        self.assertAlmostEqual(row["estimated_usd"], 0.009)
 
     def test_a_decision_saved_in_a_case_does_not_reach_the_next_case(self):
         save, _ = _fake_model(

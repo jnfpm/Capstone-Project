@@ -159,7 +159,10 @@ def _run_chat_turn(
             "Use this ID when a review tool call is appropriate."
         )
 
-    return run_tool_loop(messages, tools, system_prompt, model=config.CHAT_MODEL)
+    return run_tool_loop(
+        messages, tools, system_prompt,
+        cache_instructions=config.PROMPT_CACHING, model=config.CHAT_MODEL,
+    )
 
 
 def run_tool_loop(
@@ -168,12 +171,16 @@ def run_tool_loop(
     system_prompt: str,
     *,
     cache_history: bool = False,
+    cache_instructions: bool = False,
     model: str | None = None,
 ) -> ChatResult:
     """Let the provider choose tools, using only the list supplied by the caller.
 
     model defaults to config.MODEL, which the prosecution and defense investigations use.
     The assistant chat passes config.CHAT_MODEL.
+    With Anthropic, cache_history caches the whole request and cache_instructions only the
+    tool descriptions and system prompt. The chat uses the second: it drops tool results
+    after each answer, so caching a large one can cost more than it saves.
     """
     model = model or config.MODEL
     if not config.API_KEY:
@@ -182,7 +189,8 @@ def run_tool_loop(
         return _run_google_turn(messages, tools, system_prompt, model=model)
     if config.PROVIDER == "anthropic":
         return _run_anthropic_turn(
-            messages, tools, system_prompt, model=model, cache_history=cache_history
+            messages, tools, system_prompt, model=model,
+            cache_history=cache_history, cache_instructions=cache_instructions,
         )
     raise ChatAgentError(f"Unsupported provider: {config.PROVIDER!r}.")
 
@@ -288,6 +296,7 @@ def _run_anthropic_turn(
     *,
     model: str | None = None,
     cache_history: bool = False,
+    cache_instructions: bool = False,
 ) -> ChatResult:
     model = model or config.MODEL
     import anthropic
@@ -307,6 +316,15 @@ def _run_anthropic_turn(
     # Claude can reuse the unchanged beginning of the conversation for five
     # minutes. We still send every message and let the agent choose each tool.
     cache_options = {"cache_control": {"type": "ephemeral", "ttl": "5m"}} if cache_history else {}
+    # Tools come before the system prompt in a request, so this mark caches both.
+    system: str | list[TextBlockParam] = system_prompt
+    if cache_instructions:
+        system = [
+            TextBlockParam(
+                type="text", text=system_prompt,
+                cache_control={"type": "ephemeral", "ttl": "5m"},
+            )
+        ]
     conversation: list[MessageParam] = []
     for message in messages:
         if message["role"] == "assistant":
@@ -333,7 +351,7 @@ def _run_anthropic_turn(
                 response = client.messages.create(
                     model=model,
                     max_tokens=config.ANTHROPIC_MAX_TOKENS,
-                    system=system_prompt,
+                    system=system,
                     messages=conversation,
                     tools=tool_specs if tool_call_count < MAX_TOOL_ROUNDS_PER_TURN else [],
                     **cache_options,
@@ -343,7 +361,10 @@ def _run_anthropic_turn(
             generation.update(
                 output=tracing.to_jsonable(response.content),
                 usage_details=tracing.anthropic_usage(response),
-                metadata={"stop_reason": response.stop_reason, "cache_requested": cache_history},
+                metadata={
+                    "stop_reason": response.stop_reason,
+                    "cache_requested": cache_history or cache_instructions,
+                },
             )
             if response.stop_reason == "max_tokens":
                 raise ChatAgentError(

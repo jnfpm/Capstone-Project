@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from clear import config
 from clear.agents.chat_agent import (
     TOOL_LOG_HEADER,
     ChatTool,
@@ -15,6 +16,7 @@ from clear.agents.chat_agent import (
     history_text,
     tool_log_line,
 )
+from clear.prompts import CHAT_SYSTEM_PROMPT
 
 
 def _echo_tool():
@@ -246,6 +248,33 @@ class ToolLogTests(unittest.TestCase):
         sent = client.messages.create.call_args_list[0].kwargs["messages"]
         self.assertEqual(sent[1]["content"], history_text(earlier))
         self.assertIn("-> recorded", sent[1]["content"])
+
+    def test_chat_caches_only_its_instructions_when_enabled(self):
+        from anthropic.types import TextBlock
+
+        for enabled in (True, False):
+            with (
+                self.subTest(enabled=enabled),
+                patch.multiple(
+                    config, PROVIDER="anthropic", API_KEY="fake", PROMPT_CACHING=enabled
+                ),
+                patch("anthropic.Anthropic") as client,
+            ):
+                send = client.return_value.messages.create
+                send.return_value = SimpleNamespace(
+                    content=[TextBlock(type="text", text="Hi.")], stop_reason="end_turn"
+                )
+                _run_chat_turn([{"role": "user", "content": "Hi."}], [], selected_alert_id=None)
+                sent = send.call_args.kwargs
+                # Never the whole request: that would also cache the tool results.
+                self.assertNotIn("cache_control", sent)
+                if enabled:
+                    self.assertEqual(sent["system"], [{
+                        "type": "text", "text": CHAT_SYSTEM_PROMPT,
+                        "cache_control": {"type": "ephemeral", "ttl": "5m"},
+                    }])
+                else:
+                    self.assertEqual(sent["system"], CHAT_SYSTEM_PROMPT)
 
     def test_a_bad_tool_log_is_rejected(self):
         with patch("clear.agents.chat_agent.config.API_KEY", "key"):
