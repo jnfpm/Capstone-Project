@@ -31,6 +31,7 @@ answers questions in a chat. The analyst always makes the decision.
 | --- | --- |
 | `config.py` | Provider, model, keys and response budget, read from `.env` |
 | `contracts.py` | Data shapes, JSON schemas and validation |
+| `case_data.py` | Chooses the transfers the agents see: the alert, the 48 hours before it and, on request, five more days |
 | `case_context.py` | Turns the alert, its history and the model output into evidence with stable IDs |
 | `prompts.py` | Every instruction sent to a model |
 | `llm.py` | Model calls, parsing and validation |
@@ -38,8 +39,10 @@ answers questions in a chat. The analyst always makes the decision.
 | `tools/` | Assistant tools, investigation tools and mediator tools |
 | `orchestrator.py` | Runs the reports, the debate and the Mediator in order |
 | `service.py` | Scores an alert's day and hands the case to the agents |
+| `decisions.py` | Checks each analyst decision before it is saved |
 | `store.py` | Reads transactions and saves decisions and reviews |
 | `regulation_retriever.py` | Searches the local legal texts |
+| `tracing.py` | Sends each request's trace to Langfuse |
 
 ## Quickstart
 
@@ -132,13 +135,13 @@ not that it supports the claim.
 ## Case data and legal texts
 
 `service.py` loads the alert's day from `modelling/runtime_data/` (label-free copies of the
-preprocessed files), applies the model's daily alert rule and builds the case. The history comes
-from the store: the alert and up to 20 transfers from the 48 hours before it that involve either
-account, plus up to 20 older ones on request. Every history has a coverage note saying that it
-is complete only for the sampled accounts and whether it was cut. When the data is missing, the
-review says so instead of treating it as an empty history. Use the scikit-learn version that
-trained the saved model, and compare a day's scores with `modelling/pipeline/03_MODELLING.py`
-after changing it.
+preprocessed files), applies the model's daily alert rule and builds the case. `case_data.py`
+takes the history from the store: the alert and up to 20 transfers from the 48 hours before it
+that involve either account, plus up to 20 older ones on request. Every history has a coverage
+note saying that it is complete only for the sampled accounts and whether it was cut. When the
+data is missing, the review says so instead of treating it as an empty history. Use the
+scikit-learn version that trained the saved model, and compare a day's scores with
+`modelling/pipeline/03_MODELLING.py` after changing it.
 
 `regulation_retriever.py` searches the EU texts in `clear/legislations/` with BM25 ranking and
 a small AML topic map, using the alert's fields as search terms. Texts dated after the case, such
@@ -186,6 +189,7 @@ Without `--live` these commands are free. With `--live` they call the model and 
 ```bash
 uv run python -m clear.evaluation.run_chat_evaluation --live     # assistant, 18 cases
 uv run python -m clear.evaluation.run_mediator_probe --live      # mediator, 10 cases
+uv run python -m clear.evaluation.run_mediator_new_cases --live  # mediator, cases 11 to 13
 uv run python scripts/run_agent_review.py --row-id 3519372       # one full review (paid)
 uv run python -m clear.evaluation.evaluate_regulation_retrieval  # regulation search, free
 ```

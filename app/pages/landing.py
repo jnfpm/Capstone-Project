@@ -62,8 +62,8 @@ steps = [
 
 members = [
     ("Daniyal Ahmad", "heyydaniyal", "Data & modelling"),
-    ("Joana Martins", "joana-nobre-martins-7b6386276", "Systems integration"),
-    ("Maiara Almada", "maiara-almada", "Agent architecture"),
+    ("Joana Martins", "joana-nobre-martins-7b6386276", "Systems & regulation"),
+    ("Maiara Almada", "maiara-almada", "Product & AI architecture"),
     ("Mariana Martins", "mariana-martins-277354292", "AI agents & evaluation"),
 ]
 profiles = "".join(
