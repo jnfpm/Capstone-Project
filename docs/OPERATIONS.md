@@ -132,18 +132,23 @@ The public app is <https://capstone-project-y99to5s9agxejzvjecqcsy.streamlit.app
 
 At <https://share.streamlit.io>, sign in with GitHub and create an app from this repository,
 branch `main`, file `app/main.py`. Under **Advanced settings**, choose Python 3.12 and add the
-secrets below.
+secrets below, above any `[section]` header, because only top-level secrets become environment
+variables. To change them later, open **Settings > Secrets**, save, then reboot the app, because
+`clear/config.py` reads them only when the app starts.
 
 ```toml
 PROVIDER = "anthropic"
 MODEL = "claude-opus-5-5"
-ANTHROPIC_MAX_TOKENS = "8192"
+CHAT_MODEL = "claude-sonnet-5-5"
 ANTHROPIC_API_KEY = "..."
 MONGODB_URI = "mongodb+srv://..."
 LANGFUSE_PUBLIC_KEY = "pk-lf-..."
 LANGFUSE_SECRET_KEY = "sk-lf-..."
 TRACE_CONTENT = "true"
 ```
+
+`MODEL` runs the reviews and `CHAT_MODEL` the assistant, as in the evaluation. Without `MODEL`
+the reviews fall back to `claude-haiku-5-5`. The response budget is 8,192 tokens by default.
 
 With `TRACE_CONTENT = "true"`, prompts and answers are kept in Langfuse for 30 days. That is
 acceptable because the data is synthetic. Use `"false"` for real customer data
