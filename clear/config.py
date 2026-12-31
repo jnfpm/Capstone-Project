@@ -43,7 +43,7 @@ CHAT_MODELS = {
 }
 CHAT_MODEL = os.getenv("CHAT_MODEL", CHAT_MODELS[PROVIDER]).strip()
 
-# Allow Anthropic prompt caching in investigation and mediator tool loops.
+# Allow Anthropic prompt caching in the assistant chat and the investigation and mediator loops.
 PROMPT_CACHING = os.getenv("PROMPT_CACHING", "true").strip().lower() in ("true", "1", "yes")
 
 # Maximum Anthropic response tokens per call, including evidence IDs.

@@ -95,8 +95,9 @@ region. The app's data notice tells users this. API keys are never recorded.
 
 For Anthropic calls, `input` counts only uncached tokens. Add `cache_creation_input_tokens` and
 `cache_read_input_tokens` for the total. The tool loops of Prosecution, Defense and the
-Mediator's checks cache their prompts for five minutes (`PROMPT_CACHING=false` in `.env` turns
-it off).
+Mediator's checks cache their prompts for five minutes. The assistant caches only its
+instructions and tool descriptions, because it does not keep tool results between questions.
+`PROMPT_CACHING=false` in `.env` turns both off.
 
 ## Configuration
 
