@@ -11,7 +11,7 @@ TRACE_CONTENT=false, and traces are kept for 30 days.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -61,12 +61,10 @@ def enable() -> bool:
     return _client is not None
 
 
-def is_enabled() -> bool:
-    return _client is not None
-
-
 @contextmanager
-def observation(name: str, *, as_type: str = "span", **attributes: Any) -> Iterator[Observation]:
+def observation(
+    name: str, *, as_type: str = "span", **attributes: Any
+) -> Generator[Observation, None, None]:
     """Record one step as a span ("span", "tool", "generation", ...).
 
     An exception leaving the block marks the step as an ERROR and is re-raised.
@@ -86,7 +84,9 @@ def observation(name: str, *, as_type: str = "span", **attributes: Any) -> Itera
 
 
 @contextmanager
-def request_trace(name: str, *, session_id: str | None, input: Any) -> Iterator[Observation]:
+def request_trace(
+    name: str, *, session_id: str | None, input: Any
+) -> Generator[Observation, None, None]:
     """Start the one trace for a user request, linked to its conversation."""
     if _client is None:
         yield Observation()
